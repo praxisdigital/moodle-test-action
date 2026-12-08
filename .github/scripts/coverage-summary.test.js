@@ -337,7 +337,7 @@ test('legacy experimental Cartesian dimension remains distinct and normalizes st
 });
 
 test('both manifest downloads are independent of the report artifact prefix', () => {
-  const downloads = action.runs.steps.filter(step => step.uses === 'actions/download-artifact@v4');
+  const downloads = action.runs.steps.filter(step => step.uses?.startsWith('actions/download-artifact@'));
   for (const side of ['pr', 'base']) {
     const manifestDownload = downloads.find(step => step.with.name === 'coverage-expected-targets' && step.with.path.endsWith(`/${side}/coverage-expected-targets`));
     assert.ok(manifestDownload);

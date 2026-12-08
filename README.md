@@ -285,7 +285,7 @@ If no `tests/behat/*.feature` files exist, the Behat job exits successfully and 
 The root action is a compatibility wrapper. It runs PHPUnit by default and Behat only when `run_behat: 'true'` is set.
 
 ```yaml
-- uses: actions/create-github-app-token@v2
+- uses: actions/create-github-app-token@v3
   id: app-token
   with:
     app-id: ${{ secrets.MOODLE_CI_APP_ID }}

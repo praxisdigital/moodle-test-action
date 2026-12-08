@@ -453,7 +453,7 @@ runs:
 
     - name: Upload coverage artifact
       if: ${{ always() && env.coverage_artifact_name != '' }}
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: ${{ env.coverage_artifact_name }}
         path: ${{ github.workspace }}/coverage

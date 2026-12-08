@@ -577,7 +577,7 @@ runs:
 
     - name: Upload Behat artifacts
       if: ${{ steps.detect.outputs.has_behat == 'true' && (failure() || steps.run_behat.outputs.status != '0') }}
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: behat-artifacts
         if-no-files-found: ignore

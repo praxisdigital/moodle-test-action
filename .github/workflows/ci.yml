@@ -202,7 +202,7 @@ jobs:
       - name: Create GitHub App token
         id: app-token
         if: ${{ steps.app-config.outputs.has_app == 'true' }}
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@v3
         continue-on-error: true
         with:
           app-id: ${{ env.MOODLE_CI_APP_ID_VALUE }}
@@ -592,7 +592,7 @@ jobs:
             fs.writeFileSync(`${manifestDir}/expected-targets.json`, JSON.stringify(expectedTargets(rows)));
 
       - name: Record expected PHPUnit coverage targets before tests
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage-expected-targets
           path: coverage-manifest/expected-targets.json
@@ -681,7 +681,7 @@ jobs:
       - name: Create GitHub App token
         id: app-token
         if: ${{ steps.app-config.outputs.has_app == 'true' }}
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@v3
         continue-on-error: true
         with:
           app-id: ${{ env.MOODLE_CI_APP_ID_VALUE }}

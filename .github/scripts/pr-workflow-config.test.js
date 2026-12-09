@@ -99,6 +99,7 @@ test('comment uses PR inputs ahead of org variables and ignores default-branch c
       target_releases: '["5.0", "5.2", "5.3"]'
       php_versions: '["8.3", "8.4"]'
       additional_behat_arguments: '--dry-run'
+      behat_parallel: '2'
 `));
   const config = resolvePrConfig(pr, {
     dependencies: 'org/default@master', db_types: '["mysqli"]', php_versions: '["7.4"]', products: '["moodle"]',

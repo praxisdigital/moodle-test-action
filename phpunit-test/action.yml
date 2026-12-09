@@ -142,8 +142,15 @@ runs:
           -o Acquire::https::Timeout=20
 
         sudo phpenmod -v "$PHP_VERSION" sqlsrv pdo_sqlsrv
-        php -m | grep -q 'sqlsrv' && echo "sqlsrv extension installed"
-        php -m | grep -q 'pdo_sqlsrv' && echo "pdo_sqlsrv extension installed"
+        php -r '
+          foreach (["sqlsrv", "pdo_sqlsrv"] as $extension) {
+              if (!extension_loaded($extension)) {
+                  fwrite(STDERR, "::error::PHP extension $extension is not loaded\n");
+                  exit(1);
+              }
+              echo "$extension extension loaded\n";
+          }
+        '
 
     - name: Resolve Moodle checkout auth
       id: moodle-auth

@@ -118,6 +118,11 @@ on:
         required: false
         type: string
         default: '45'
+      behat_parallel:
+        description: 'Number of Moodle Behat workers to run in parallel'
+        required: false
+        type: string
+        default: '1'
       post_no_tests_comment:
         description: 'Post a PR comment when Behat is requested but no Behat feature files exist'
         required: false
@@ -173,6 +178,7 @@ jobs:
       behat_arguments: ${{ steps.matrix.outputs.behat_arguments }}
       behat_increase_timeout: ${{ steps.matrix.outputs.behat_increase_timeout }}
       behat_step_timeout_minutes: ${{ steps.matrix.outputs.behat_step_timeout_minutes }}
+      behat_parallel: ${{ steps.matrix.outputs.behat_parallel }}
       post_no_tests_comment: ${{ steps.matrix.outputs.post_no_tests_comment }}
       test_matrix: ${{ steps.matrix.outputs.test_matrix }}
       has_tests: ${{ steps.matrix.outputs.has_tests }}
@@ -523,6 +529,7 @@ jobs:
           DEFAULT_BEHAT_ARGUMENTS: ${{ inputs.additional_behat_arguments || vars.MOODLE_ADDITIONAL_BEHAT_ARGUMENTS || '' }}
           DEFAULT_BEHAT_TIMEOUT: ${{ inputs.behat_increase_timeout }}
           DEFAULT_BEHAT_STEP_TIMEOUT: ${{ inputs.behat_step_timeout_minutes }}
+          DEFAULT_BEHAT_PARALLEL: ${{ inputs.behat_parallel }}
           DEFAULT_POST_NO_TESTS_COMMENT: ${{ inputs.post_no_tests_comment || (steps.command.outputs.is_behat_comment == 'true' && 'true' || 'false') }}
           DEFAULT_ORG: ${{ inputs.org || vars.MOODLE_ORG || github.repository_owner }}
         with:
@@ -582,6 +589,7 @@ jobs:
             core.setOutput('behat_arguments', prConfig?.additional_behat_arguments ?? process.env.DEFAULT_BEHAT_ARGUMENTS);
             core.setOutput('behat_increase_timeout', prConfig?.behat_increase_timeout || process.env.DEFAULT_BEHAT_TIMEOUT);
             core.setOutput('behat_step_timeout_minutes', prConfig?.behat_step_timeout_minutes || process.env.DEFAULT_BEHAT_STEP_TIMEOUT);
+            core.setOutput('behat_parallel', prConfig?.behat_parallel || process.env.DEFAULT_BEHAT_PARALLEL);
             core.setOutput('post_no_tests_comment', prConfig?.post_no_tests_comment || process.env.DEFAULT_POST_NO_TESTS_COMMENT);
             core.setOutput('has_tests', String(rows.length > 0));
             core.setOutput('test_matrix', JSON.stringify({ include: rows }));
@@ -829,6 +837,7 @@ jobs:
           additional_behat_arguments: ${{ format('{0} {1}', needs.setup.outputs.behat_arguments, needs.setup.outputs.behat_tag_arguments) }}
           behat_increase_timeout: ${{ needs.setup.outputs.behat_increase_timeout }}
           behat_step_timeout_minutes: ${{ needs.setup.outputs.behat_step_timeout_minutes }}
+          behat_parallel: ${{ needs.setup.outputs.behat_parallel }}
           post_no_tests_comment: ${{ needs.setup.outputs.post_no_tests_comment }}
           PRIVATE_REPO_TOKEN: ${{ steps.app-token.outputs.token }}
           status_token: ${{ steps.app-token.outputs.token || github.token }}

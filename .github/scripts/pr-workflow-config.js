@@ -87,11 +87,15 @@ const resolvePrConfig = (pr, vars = {}, defaultOrg = '') => {
     additional_behat_arguments: value('additional_behat_arguments', 'additional_behat_arguments'),
     behat_increase_timeout: value('behat_increase_timeout') || '2',
     behat_step_timeout_minutes: value('behat_step_timeout_minutes') || '45',
+    behat_parallel: value('behat_parallel') || '1',
     post_no_tests_comment: value('post_no_tests_comment') || 'true',
   };
   if (!['true', 'false'].includes(config.run_behat) ||
       !['true', 'false'].includes(config.post_no_tests_comment)) {
     throw new Error('PR ci.yml run_behat and post_no_tests_comment must be true or false');
+  }
+  if (!/^[1-9][0-9]*$/.test(config.behat_parallel)) {
+    throw new Error('PR ci.yml behat_parallel must be a positive integer');
   }
   if (config.db_types.some(db => !['mysqli', 'pgsql', 'sqlsrv'].includes(db))) {
     throw new Error('PR ci.yml db_types must contain only mysqli, pgsql or sqlsrv');

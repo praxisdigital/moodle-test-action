@@ -38,6 +38,10 @@ inputs:
     description: 'Maximum minutes allowed for the Behat runner step'
     required: false
     default: '45'
+  behat_parallel:
+    description: 'Number of Moodle Behat workers to run in parallel'
+    required: false
+    default: '1'
   post_no_tests_comment:
     description: 'Post a PR comment when Behat is requested but no Behat feature files exist'
     required: false
@@ -509,9 +513,19 @@ runs:
     - name: Initialize Behat
       if: ${{ steps.detect.outputs.has_behat == 'true' }}
       shell: bash
+      env:
+        BEHAT_PARALLEL: ${{ inputs.behat_parallel }}
       run: |
+        if ! [[ "$BEHAT_PARALLEL" =~ ^[1-9][0-9]*$ ]]; then
+          echo "behat_parallel must be a positive integer."
+          exit 1
+        fi
         sudo locale-gen en_AU.UTF-8
-        php "$MOODLE_PUBLIC_DIR/admin/tool/behat/cli/init.php"
+        if [ "$BEHAT_PARALLEL" -gt 1 ]; then
+          php "$MOODLE_PUBLIC_DIR/admin/tool/behat/cli/init.php" "--parallel=$BEHAT_PARALLEL"
+        else
+          php "$MOODLE_PUBLIC_DIR/admin/tool/behat/cli/init.php"
+        fi
 
     - name: Run plugin Behat tests
       id: run_behat

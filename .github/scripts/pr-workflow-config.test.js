@@ -55,6 +55,7 @@ test('reads folded JSON dependencies and literal matrix overrides from the PR wo
       products: '["moodle", "workplace"]'
       target_releases: '["5.0", "5.2", "5.3"]'
       run_behat: 'true'
+      behat_parallel: '2'
 `));
   assert.deepEqual(JSON.parse(values.dependencies), [
     'praxisdigital/local_praxislib@MOODLE_44_STABLE',
@@ -63,6 +64,7 @@ test('reads folded JSON dependencies and literal matrix overrides from the PR wo
   assert.equal(values.db_types, '["mysqli", "pgsql"]');
   assert.equal(values.products, '["moodle", "workplace"]');
   assert.equal(values.target_releases, '["5.0", "5.2", "5.3"]');
+  assert.equal(values.behat_parallel, '2');
 });
 
 test('normal CI and comment CI pass target releases to the automatic resolver', () => {
@@ -108,6 +110,7 @@ test('comment uses PR inputs ahead of org variables and ignores default-branch c
   assert.equal(config.products, '["workplace"]');
   assert.equal(config.target_releases, '["5.0", "5.2", "5.3"]');
   assert.equal(config.additional_behat_arguments, '--dry-run');
+  assert.equal(config.behat_parallel, '2');
   assert.equal(config.run_behat, 'true');
 });
 
@@ -121,6 +124,7 @@ test('missing PR inputs use variable or reusable-workflow defaults, never old ca
   assert.equal(config.products, '["workplace"]');
   assert.equal(resolvePrConfig({}, {}, 'org').products, '');
   assert.equal(resolvePrConfig({}, {}, 'org').dependencies, '');
+  assert.equal(resolvePrConfig({}, {}, 'org').behat_parallel, '1');
 });
 
 test('legacy PR matrix and disabled Behat stay explicit', () => {
@@ -130,6 +134,7 @@ test('legacy PR matrix and disabled Behat stay explicit', () => {
   assert.deepEqual(config.php_versions, ['8.2']);
   assert.equal(config.run_behat, 'false');
   assert.throws(() => resolvePrConfig({ org: 'other' }, {}, 'org'), /with.org differs/);
+  assert.throws(() => resolvePrConfig({ behat_parallel: '0' }), /behat_parallel must be a positive integer/);
 });
 
 test('PR dependencies and database choice reach the Behat matrix row', () => {

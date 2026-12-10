@@ -135,7 +135,7 @@ test('legacy PR matrix and disabled Behat stay explicit', () => {
   assert.deepEqual(config.php_versions, ['8.2']);
   assert.equal(config.run_behat, 'false');
   assert.throws(() => resolvePrConfig({ org: 'other' }, {}, 'org'), /with.org differs/);
-  assert.throws(() => resolvePrConfig({ behat_parallel: '0' }), /behat_parallel must be a positive integer/);
+  assert.throws(() => resolvePrConfig({ behat_parallel: '0' }), /behat_parallel must be an integer between 1 and 8/);
 });
 
 test('PR dependencies and database choice reach the Behat matrix row', () => {

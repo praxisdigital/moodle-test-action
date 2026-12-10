@@ -221,8 +221,8 @@ runs:
       env:
         BEHAT_PARALLEL: ${{ inputs.behat_parallel }}
       run: |
-        if ! [[ "$BEHAT_PARALLEL" =~ ^[1-9][0-9]*$ ]]; then
-          echo "behat_parallel must be a positive integer."
+        if ! [[ "$BEHAT_PARALLEL" =~ ^[1-8]$ ]]; then
+           echo "behat_parallel must be an integer between 1 and 8."
           exit 1
         fi
         echo "workers=$BEHAT_PARALLEL" >> "$GITHUB_OUTPUT"

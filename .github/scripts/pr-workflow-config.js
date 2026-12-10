@@ -94,8 +94,8 @@ const resolvePrConfig = (pr, vars = {}, defaultOrg = '') => {
       !['true', 'false'].includes(config.post_no_tests_comment)) {
     throw new Error('PR ci.yml run_behat and post_no_tests_comment must be true or false');
   }
-  if (!/^[1-9][0-9]*$/.test(config.behat_parallel)) {
-    throw new Error('PR ci.yml behat_parallel must be a positive integer');
+  if (!/^[1-8]$/.test(config.behat_parallel)) {
+    throw new Error('PR ci.yml behat_parallel must be an integer between 1 and 8');
   }
   if (config.db_types.some(db => !['mysqli', 'pgsql', 'sqlsrv'].includes(db))) {
     throw new Error('PR ci.yml db_types must contain only mysqli, pgsql or sqlsrv');

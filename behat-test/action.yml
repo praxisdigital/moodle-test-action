@@ -587,7 +587,7 @@ runs:
       uses: actions/github-script@v8
       continue-on-error: true
       env:
-        BEHAT_OUTCOME: ${{ cancelled() && 'cancelled' || steps.detect.outputs.has_behat == 'false' && 'success' || steps.run_behat.outcome }}
+        BEHAT_OUTCOME: ${{ job.status == 'cancelled' && 'cancelled' || steps.detect.outputs.has_behat == 'false' && 'success' || steps.run_behat.outcome }}
       with:
         github-token: ${{ inputs.status_token || github.token }}
         script: |

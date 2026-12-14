@@ -288,8 +288,9 @@ root action and `behat-test`). The same setting applies to authorized `#behat`
 comments. Each matrix job initializes one clean site, discovers the selected
 scenarios with the installed Behat's dry run, and clones only the workers it
 needs. Each worker has its own MySQL or PostgreSQL database, dataroot, web
-server, and headless Chrome session. Outline examples stay together. The log
-shows combined step results and wall time; failures include worker diagnostics.
+server (384 MiB OPcache), and headless Chrome session. Outline examples stay
+together. The log shows combined step results and wall time; failures include
+worker diagnostics.
 The parallel step's `behat_step_timeout_minutes` budget includes initialization
 and cloning. Cancelling the job or exceeding that timeout stops its workers.
 Worker logs and Moodle faildumps are under `behat-reports/` in failure artifacts.
@@ -304,7 +305,11 @@ The job summary separates service startup from time spent waiting, then shows
 init, discovery, cloning, execution and each worker's scenario count and finish
 time. The `behat-capacity-*` artifact includes the summary, phase and scenario
 timings in `events.jsonl`, and five-second Linux samples in `samples.csv`, even
-on successful runs. Scenario timings are diagnostic; scheduling uses step counts.
+on successful runs. Scenario timings are diagnostic. Within each suite, the
+runner assigns `@javascript` selectors first, then lighter selectors, largest
+first in each group. Each JavaScript step counts as four ordinary steps when
+balancing estimated load. Workers get one list per suite so Behat stays running
+between scenarios.
 CPU shares are percentages of total runner capacity for the Selenium and database
 containers and sampled PHP processes. Short-lived processes between samples may
 be missed. Missing readings (for example, without readable cgroup v2) are

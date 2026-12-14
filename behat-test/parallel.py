@@ -100,18 +100,24 @@ def partition(events, workers):
     """Keep outline rows together. Partition independently per suite because
     each Behat process has one suite/config and one list of original selectors."""
     suites = {}
-    for kind, suite, selector, line, steps, result in events:
-        suites.setdefault(suite, {}).setdefault(selector, []).append((line, steps))
+    for kind, suite, selector, line, steps, result, javascript in events:
+        suites.setdefault(suite, {}).setdefault(selector, []).append((line, steps, javascript))
     queue = []
     for suite, selectors in suites.items():
         batches = [([], collections.Counter()) for _ in range(min(workers, len(selectors)))]
         loads = [0] * len(batches)
-        weights = {s: max(1, sum(n for _, n in rows)) for s, rows in selectors.items()}
-        for selector in sorted(selectors, key=weights.get, reverse=True):
+        # Assign browser work first, largest outlines first within each group.
+        # Use a fixed cost estimate, then fill the gaps with lighter selectors.
+        weights = {s: sum(max(1, n) * (4 if js else 1) for _, n, js in rows) for s, rows in selectors.items()}
+
+        def priority(selector):
+            return any(js for _, _, js in selectors[selector]), weights[selector]
+
+        for selector in sorted(selectors, key=priority, reverse=True):
             slot = loads.index(min(loads))
             paths, expected = batches[slot]
             paths.append(selector)
-            expected.update((suite, selector, line) for line, _ in selectors[selector])
+            expected.update((suite, selector, line) for line, _, _ in selectors[selector])
             loads[slot] += weights[selector]
         queue.extend((suite, paths, expected) for paths, expected in batches)
     return collections.deque(queue)
@@ -244,9 +250,8 @@ def run_batches(children, workspace, moodle, reports, args, queue, workers, tota
                             expected.subtract([tuple(event[1:4])])
                             progress.scenarios[event[5]] += 1
                             batch_scenarios[i] += 1
-                            if len(event) > 6:
-                                record("scenario", worker=i, suite=event[1], selector=Path(event[2]).name,
-                                       line=event[3], status=event[5], seconds=event[6])
+                            record("scenario", worker=i, suite=event[1], selector=Path(event[2]).name,
+                                   line=event[3], status=event[5], javascript=event[6], seconds=event[7])
                         elif event[0] == "end":
                             ended = True
                     active[i] = proc, reader, expected, ended, log

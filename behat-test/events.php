@@ -61,8 +61,10 @@ final class WorkerEvents implements EventSubscriberInterface {
     public function scenario($event): void {
         $line = $event->getScenario()->getLine();
         $selector = $event->getFeature()->getFile() . ':' . ($this->outline ?? $line);
+        // Behat's example nodes include tags from the outline and examples table.
+        $javascript = $event->getFeature()->hasTag('javascript') || $event->getScenario()->hasTag('javascript');
         $result = ['scenario', $event->getSuite()->getName(), $selector, $line, $this->steps,
-            $event->getTestResult()->getResultCode()];
+            $event->getTestResult()->getResultCode(), $javascript];
         if ($this->started !== null) {
             $result[] = round((hrtime(true) - $this->started) / 1e9, 3);
             $this->started = null;

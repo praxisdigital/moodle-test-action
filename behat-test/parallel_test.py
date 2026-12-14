@@ -26,7 +26,7 @@ class ParallelBehatTest(unittest.TestCase):
             (features / "sample.feature").write_text("""Feature: Worker reporting
   Background:
     Given a passing step
-  @selected
+  @selected @javascript
   Scenario Outline: An example
     Given a passing step
     Examples:
@@ -69,12 +69,14 @@ class FeatureContext implements Behat\\Behat\\Context\\Context {
             self.assertEqual(records.pop(), ["end"])
             self.assertEqual(len(records), 3)
             self.assertEqual(sum(row[4] for row in records), 7)
+            self.assertEqual([row[6] for row in records], [True, True, False])
             output = io.StringIO()
             with contextlib.redirect_stdout(output), patch.object(parallel, "record") as record:
                 status = parallel.run_batches(children, root, project, reports, args,
                                               parallel.partition(records, 2), 2, 7)
             timings = [call.kwargs for call in record.call_args_list if call.args == ("scenario",)]
             self.assertEqual(sorted(t["status"] for t in timings), [0, 0, 99])
+            self.assertEqual(sum(t["javascript"] for t in timings), 2)
             self.assertEqual(len({t["line"] for t in timings}), 3)
             self.assertTrue(all(t["seconds"] >= 0 for t in timings))
             self.assertEqual(status, 1)
@@ -85,13 +87,21 @@ class FeatureContext implements Behat\\Behat\\Context\\Context {
             self.assertNotIn("incomplete scenario report", output.getvalue())
 
     def test_outlines_are_indivisible_and_suites_stay_separate(self):
-        examples = [["scenario", "default", "x.feature:2", i, 4, 10] for i in (9, 10, 11)]
-        others = [["scenario", suite, "x.feature:20", 20, 2, 10] for suite in ("default", "theme")]
+        examples = [["scenario", "default", "x.feature:2", i, 4, 10, False] for i in (9, 10, 11)]
+        others = [["scenario", suite, "x.feature:20", 20, 2, 10, False] for suite in ("default", "theme")]
         batches = parallel.partition(examples + others, 16)
         self.assertEqual(len(batches), 3)
         suite, selectors, expected = batches[0]
         self.assertEqual((suite, selectors), ("default", ["x.feature:2"]))
         self.assertEqual(sum(expected.values()), 3)
+
+    def test_browser_work_first_then_fill_gaps_without_extra_processes(self):
+        records = [["scenario", "default", f"x.feature:{line}", line, steps, 10, js]
+                   for line, steps, js in [(2, 7, False), (10, 3, True), (14, 2, False), (17, 5, True)]]
+        batches = parallel.partition(records, 2)
+        # The shorter browser scenario leaves room for both light scenarios.
+        self.assertEqual([paths for _, paths, _ in batches],
+                         [["x.feature:17"], ["x.feature:10", "x.feature:2", "x.feature:14"]])
 
     def test_complete_zero_exit_does_not_hide_duplicate_or_missing_scenarios(self):
         expected = collections.Counter({("default", "x.feature:2", 2): 1, ("default", "x.feature:5", 5): 1})
@@ -103,7 +113,7 @@ class FeatureContext implements Behat\\Behat\\Context\\Context {
 
             def launch(children, workspace, moodle, report, worker, args, target):
                 events = report / "events"
-                lines = [["step", 0], ["scenario", "default", "x.feature:2", 2, 1, 0]] * 2 + [["end"]]
+                lines = [["step", 0], ["scenario", "default", "x.feature:2", 2, 1, 0, False, 0.1]] * 2 + [["end"]]
                 events.write_text("".join(json.dumps(line) + "\n" for line in lines))
                 log = report / "output"
                 log.write_text("native diagnostics")

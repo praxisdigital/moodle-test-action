@@ -24,7 +24,7 @@ def start_server(children, i, report, public, resources):
     origin = "127.0.0.2" if nginx else "127.0.0.1"
     cache = None
     with (report / "server.log").open("w") as log:
-        server = children.start(["php", "-S", f"{origin}:{port}", "-t", public],
+        server = children.start(["php", "-d", "opcache.memory_consumption=384", "-S", f"{origin}:{port}", "-t", public],
                                 env=dict(os.environ, BEHAT_CI_WORKER=str(i)), stdout=log, stderr=subprocess.STDOUT)
         children.servers[server] = (i, "PHP")
         if nginx:

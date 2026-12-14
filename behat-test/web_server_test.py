@@ -66,6 +66,7 @@ echo json_encode([getenv('BEHAT_CI_WORKER'), $_SERVER['HTTP_HOST'], $_SERVER['SE
                     self.assertIn("oom_restarts", event)
                     if event["enabled"]:
                         self.assertGreater(event["used"], 0)
+                        self.assertEqual(event["used"] + event["free"] + event["wasted"], 384 * 2**20)
                 self.assertFalse(list(public.glob("behat-opcache-*.php")))
             finally:
                 children.close()

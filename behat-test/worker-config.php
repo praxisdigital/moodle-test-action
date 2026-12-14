@@ -4,7 +4,7 @@
 $worker = (int)getenv('BEHAT_CI_WORKER');
 $key = sprintf('ci_behat_%04d', $worker);
 $workspace = dirname($CFG->dataroot);
-$socketdir = getenv('BEHAT_OBSERVATIONS') . '/socket';
+$socketdir = getenv('BEHAT_RUN_DIR') . '/socket';
 $CFG->dbhost = 'localhost';
 $CFG->dboptions['dbsocket'] = $CFG->dbtype === 'mysqli' ? "$socketdir/mysqld.sock" : $socketdir;
 $CFG->localcachedir = "$workspace/moodledata/$key-localcache";

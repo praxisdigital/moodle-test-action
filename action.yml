@@ -69,7 +69,7 @@ inputs:
   behat_workers:
     description: 'Number of isolated Behat workers per job (1 keeps the serial runner)'
     required: false
-    default: '1'
+    default: '2'
   behat_increase_timeout:
     description: 'Multiplier for Moodle Behat timeouts; use 0 to disable'
     required: false

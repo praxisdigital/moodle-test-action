@@ -59,7 +59,7 @@ class FeatureContext implements Behat\\Behat\\Context\\Context {
                 (reports / key).mkdir(parents=True)
             children = parallel.Children()
             self.addCleanup(children.close)
-            args = ["--tags=@selected"]
+            args = ["--tags=@selected,@other"]
             proc, events, log = parallel.launch(children, root, project, reports / parallel.worker_key(0),
                                                0, args + ["--dry-run"], features, discover=True)
             proc.wait(timeout=30)
@@ -71,14 +71,15 @@ class FeatureContext implements Behat\\Behat\\Context\\Context {
             self.assertEqual(sum(row[4] for row in records), 7)
             self.assertEqual([row[6] for row in records], [True, True, False])
             output = io.StringIO()
-            with contextlib.redirect_stdout(output), patch.object(parallel, "record") as record:
+            with contextlib.redirect_stdout(output):
                 status = parallel.run_batches(children, root, project, reports, args,
                                               parallel.partition(records, 2), 2, 7)
-            timings = [call.kwargs for call in record.call_args_list if call.args == ("scenario",)]
-            self.assertEqual(sorted(t["status"] for t in timings), [0, 0, 99])
-            self.assertEqual(sum(t["javascript"] for t in timings), 2)
-            self.assertEqual(len({t["line"] for t in timings}), 3)
-            self.assertTrue(all(t["seconds"] >= 0 for t in timings))
+            timings = [json.loads(line) for path in reports.glob("*/batch-*.jsonl")
+                       for line in path.read_text().splitlines() if line.startswith('["scenario",')]
+            self.assertEqual(sorted(t[5] for t in timings), [0, 0, 99])
+            self.assertEqual(sum(t[6] for t in timings), 2)
+            self.assertEqual(len({t[3] for t in timings}), 3)
+            self.assertTrue(all(t[7] >= 0 for t in timings))
             self.assertEqual(status, 1)
             self.assertIn("3 scenarios (2 passed, 1 failed)", output.getvalue())
             self.assertIn("7 steps (5 passed, 1 failed, 1 skipped)", output.getvalue())
@@ -94,6 +95,8 @@ class FeatureContext implements Behat\\Behat\\Context\\Context {
         suite, selectors, expected = batches[0]
         self.assertEqual((suite, selectors), ("default", ["x.feature:2"]))
         self.assertEqual(sum(expected.values()), 3)
+        with self.assertRaisesRegex(RuntimeError, "duplicate discovery"):
+            parallel.partition(examples + examples, 2)
 
     def test_browser_work_first_then_fill_gaps_without_extra_processes(self):
         records = [["scenario", "default", f"x.feature:{line}", line, steps, 10, js]
@@ -125,6 +128,8 @@ class FeatureContext implements Behat\\Behat\\Context\\Context {
                 status = parallel.run_batches(children, reports, reports, reports, [], queue, 1, 2)
             self.assertEqual(status, 1)
             self.assertIn("incomplete scenario report", output.getvalue())
+            self.assertIn("Missing scenario: default x.feature:5", output.getvalue())
+            self.assertIn("Unexpected or duplicate scenario: default x.feature:2", output.getvalue())
 
     def test_interrupt_stops_the_worker_subprocess_and_its_launcher(self):
         children = parallel.Children()
@@ -173,7 +178,5 @@ class FeatureContext implements Behat\\Behat\\Context\\Context {
         children.servers[proc] = (1, "PHP")
         proc.kill()
         proc.wait(timeout=5)
-        with patch.object(parallel, "record") as record:
-            with self.assertRaisesRegex(RuntimeError, r"Worker 1 PHP .*SIGKILL.*ci_behat_0001/server.log"):
-                children.check()
-            record.assert_called_once_with("server-exit", worker=1, service="PHP", pid=proc.pid, reason="SIGKILL")
+        with self.assertRaisesRegex(RuntimeError, r"Worker 1 PHP .*SIGKILL.*ci_behat_0001/server.log"):
+            children.check()

@@ -33,7 +33,7 @@ inputs:
   behat_workers:
     description: 'Number of isolated Behat workers per job (1 keeps the serial runner)'
     required: false
-    default: '1'
+    default: '2'
   behat_increase_timeout:
     description: 'Multiplier for Moodle Behat timeouts; use 0 to disable'
     required: false
@@ -82,17 +82,21 @@ runs:
       if: ${{ inputs.status_sha != '' && inputs.status_context != '' }}
       uses: actions/github-script@v8
       continue-on-error: true
+      env:
+        STATUS_TAGS: ${{ inputs.status_tags }}
+        STATUS_SHA: ${{ inputs.status_sha }}
+        STATUS_CONTEXT: ${{ inputs.status_context }}
       with:
         github-token: ${{ inputs.status_token || github.token }}
         script: |
           const { owner, repo } = context.repo;
-          const tags = '${{ inputs.status_tags }}';
+          const tags = (process.env.STATUS_TAGS || '').slice(0, 100);
           await github.rest.repos.createCommitStatus({
             owner,
             repo,
-            sha: '${{ inputs.status_sha }}',
+            sha: process.env.STATUS_SHA,
             state: 'pending',
-            context: '${{ inputs.status_context }}',
+            context: process.env.STATUS_CONTEXT,
             description: tags ? `Behat requested for ${tags} is running` : 'Behat requested by #behat is running',
             target_url: `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`,
           });
@@ -202,20 +206,21 @@ runs:
             body: 'Behat was requested, but no Behat feature files were found.\n\nExpected location:\n`tests/behat/*.feature`\n\nThis does not block merging.'
           });
 
-    - name: Validate database type
+    - name: Validate database type and worker count
       if: ${{ steps.detect.outputs.has_behat == 'true' }}
       shell: bash
       env:
         BEHAT_WORKERS: ${{ inputs.behat_workers }}
+        DBTYPE: ${{ inputs.dbtype }}
       run: |
         if ! [[ "$BEHAT_WORKERS" =~ ^[1-9][0-9]{0,2}$ ]]; then
           echo "::error::behat_workers must be an integer from 1 to 999"
           exit 1
         fi
-        case "${{ inputs.dbtype }}" in
+        case "$DBTYPE" in
           mysqli|pgsql) ;;
           *)
-            echo "Unsupported dbtype for Behat: ${{ inputs.dbtype }}. Supported values: mysqli, pgsql."
+            echo "Unsupported dbtype for Behat. Supported values: mysqli, pgsql."
             exit 1
             ;;
         esac
@@ -227,11 +232,10 @@ runs:
       env:
         BEHAT_WORKERS: ${{ inputs.behat_workers }}
       run: |
-        export BEHAT_OBSERVATIONS
-        BEHAT_OBSERVATIONS=$(mktemp -d "$RUNNER_TEMP/behat-XXXXXXXX")
-        mkdir "$BEHAT_OBSERVATIONS/metrics"
-        echo "BEHAT_OBSERVATIONS=$BEHAT_OBSERVATIONS" >> "$GITHUB_ENV"
-        echo "metrics=$BEHAT_OBSERVATIONS/metrics" >> "$GITHUB_OUTPUT"
+        export BEHAT_RUN_DIR
+        BEHAT_RUN_DIR=$(mktemp -d "$RUNNER_TEMP/behat-XXXXXXXX")
+        echo "BEHAT_RUN_DIR=$BEHAT_RUN_DIR" >> "$GITHUB_ENV"
+        echo "run_dir=$BEHAT_RUN_DIR" >> "$GITHUB_OUTPUT"
         bash "$GITHUB_ACTION_PATH/service.sh" selenium start
 
     - name: Start MySQL service
@@ -268,7 +272,7 @@ runs:
       with:
         php-version: ${{ inputs.php }}
         coverage: none
-        ini-values: max_input_vars=5000, opcache.enable=1
+        ini-values: max_input_vars=5000
         extensions: mysqli, pgsql, zip, intl, soap, gd, xml, mbstring, curl, sodium, exif, opcache
         tools: composer:v2
 
@@ -543,14 +547,10 @@ runs:
       shell: bash
       env:
         BEHAT_WORKERS: ${{ inputs.behat_workers }}
-        DBTYPE: ${{ inputs.dbtype }}
       run: |
-        python3 "$GITHUB_ACTION_PATH/capacity.py" sample </dev/null >"$BEHAT_OBSERVATIONS/sampler.log" 2>&1 &
         sudo locale-gen en_AU.UTF-8
         if [[ "$BEHAT_WORKERS" == 1 ]]; then
-          python3 "$GITHUB_ACTION_PATH/capacity.py" mark init
           php "$MOODLE_PUBLIC_DIR/admin/tool/behat/cli/init.php"
-          python3 "$GITHUB_ACTION_PATH/capacity.py" mark init-end
         fi
 
     - name: Run plugin Behat tests
@@ -570,22 +570,34 @@ runs:
         fi
         feature_dir="$MOODLE_DIR/$PLUGIN_PATH/tests/behat"
         if [ ! -d "$feature_dir" ]; then
-          echo "::warning::Behat feature directory disappeared before execution: $feature_dir"
-          exit 0
+          echo "::error::Behat feature directory disappeared before execution: $feature_dir"
+          exit 1
         fi
         if [[ "$BEHAT_WORKERS" != 1 ]]; then
           exec python3 -u "$GITHUB_ACTION_PATH/parallel.py" "$feature_dir"
         fi
-        python3 "$GITHUB_ACTION_PATH/capacity.py" mark execute
         set +e
-        timeout --preserve-status "${BEHAT_STEP_TIMEOUT_MINUTES}m" php "$MOODLE_PUBLIC_DIR/admin/tool/behat/cli/run.php" "$feature_dir" $ADDITIONAL_BEHAT_ARGUMENTS | tee "$BEHAT_OBSERVATIONS/serial.log"
-        status=${PIPESTATUS[0]}
+        timeout --preserve-status "${BEHAT_STEP_TIMEOUT_MINUTES}m" php "$MOODLE_PUBLIC_DIR/admin/tool/behat/cli/run.php" "$feature_dir" $ADDITIONAL_BEHAT_ARGUMENTS
+        status=$?
         set -e
-        python3 "$GITHUB_ACTION_PATH/capacity.py" serial-end
         if [ "$status" -eq 143 ] || [ "$status" -eq 124 ]; then
           echo "Behat runner exceeded ${BEHAT_STEP_TIMEOUT_MINUTES} minutes."
         fi
         echo "status=$status" >> "$GITHUB_OUTPUT"
+        exit "$status"
+
+    - name: Stop job-owned Behat services
+      if: ${{ always() && steps.selenium.outputs.run_dir != '' }}
+      shell: bash
+      env:
+        BEHAT_WORKERS: ${{ inputs.behat_workers }}
+        BEHAT_RUN_DIR: ${{ steps.selenium.outputs.run_dir }}
+      run: |
+        status=0
+        bash "$GITHUB_ACTION_PATH/service.sh" selenium stop || status=1
+        if [[ "$BEHAT_WORKERS" != 1 ]]; then
+          bash "$GITHUB_ACTION_PATH/service.sh" db stop || status=1
+        fi
         exit "$status"
 
     - name: Mark Behat status as completed
@@ -593,13 +605,16 @@ runs:
       uses: actions/github-script@v8
       continue-on-error: true
       env:
-        BEHAT_OUTCOME: ${{ job.status == 'cancelled' && 'cancelled' || steps.detect.outputs.has_behat == 'false' && 'success' || steps.run_behat.outcome }}
+        STATUS_TAGS: ${{ inputs.status_tags }}
+        STATUS_SHA: ${{ inputs.status_sha }}
+        STATUS_CONTEXT: ${{ inputs.status_context }}
+        BEHAT_OUTCOME: ${{ job.status != 'success' && job.status || steps.detect.outputs.has_behat == 'false' && 'success' || steps.run_behat.outcome }}
       with:
         github-token: ${{ inputs.status_token || github.token }}
         script: |
           const { owner, repo } = context.repo;
           const outcome = process.env.BEHAT_OUTCOME || 'failure';
-          const tags = '${{ inputs.status_tags }}';
+          const tags = (process.env.STATUS_TAGS || '').slice(0, 100);
           const state = outcome === 'success' ? 'success' : outcome === 'cancelled' ? 'error' : 'failure';
           const description = state === 'success'
             ? (tags ? `Behat requested for ${tags} passed` : 'Behat requested by #behat passed')
@@ -610,9 +625,9 @@ runs:
           await github.rest.repos.createCommitStatus({
             owner,
             repo,
-            sha: '${{ inputs.status_sha }}',
+            sha: process.env.STATUS_SHA,
             state,
-            context: '${{ inputs.status_context }}',
+            context: process.env.STATUS_CONTEXT,
             description,
             target_url: `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`,
           });
@@ -622,43 +637,11 @@ runs:
       shell: bash
       run: exit 1
 
-    - name: Stop job-owned Behat services
-      if: ${{ always() && steps.selenium.outputs.metrics != '' }}
-      shell: bash
-      env:
-        BEHAT_WORKERS: ${{ inputs.behat_workers }}
-      run: |
-        status=0
-        bash "$GITHUB_ACTION_PATH/service.sh" selenium stop || status=1
-        if [[ "$BEHAT_WORKERS" != 1 ]]; then
-          bash "$GITHUB_ACTION_PATH/service.sh" db stop || status=1
-        fi
-        exit "$status"
-
-    - name: Summarize Behat capacity
-      if: ${{ always() && steps.selenium.outputs.metrics != '' }}
-      continue-on-error: true
-      shell: bash
-      env:
-        BEHAT_WORKERS: ${{ inputs.behat_workers }}
-        BEHAT_TARGET: ${{ format('{0}@{1} · PHP {2} · {3}', inputs.moodle_repository, inputs.moodle, inputs.php, inputs.dbtype) }}
-      run: |
-        if [[ -s "$BEHAT_OBSERVATIONS/sampler.log" ]]; then cat "$BEHAT_OBSERVATIONS/sampler.log"; fi
-        python3 "$GITHUB_ACTION_PATH/capacity.py" summary | tee "$BEHAT_OBSERVATIONS/metrics/summary.md" >> "$GITHUB_STEP_SUMMARY"
-
-    - name: Upload Behat capacity measurements
-      if: ${{ always() && steps.selenium.outputs.metrics != '' }}
-      continue-on-error: true
-      uses: actions/upload-artifact@v7
-      with:
-        name: ${{ format('behat-capacity-{0}-{1}-{2}', github.job, strategy.job-index || '0', github.run_attempt) }}
-        path: ${{ steps.selenium.outputs.metrics }}
-
     - name: Upload Behat artifacts
       if: ${{ always() && steps.detect.outputs.has_behat == 'true' && (cancelled() || failure() || steps.run_behat.outputs.status != '0') }}
       uses: actions/upload-artifact@v7
       with:
-        name: ${{ inputs.behat_workers == '1' && 'behat-artifacts' || format('behat-artifacts-{0}-{1}-{2}', github.job, strategy.job-index || '0', github.run_attempt) }}
+        name: ${{ format('behat-artifacts-{0}-{1}-{2}', github.job, strategy.job-index || '0', github.run_attempt) }}
         if-no-files-found: ignore
         path: |
           moodle-server.log

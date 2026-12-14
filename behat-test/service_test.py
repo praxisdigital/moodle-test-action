@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -14,27 +15,27 @@ class ServiceStartupTest(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        (self.root / "metrics").mkdir()
-        self.env = dict(os.environ, BEHAT_OBSERVATIONS=temp.name, GITHUB_ACTION_PATH=str(HERE),
+        self.env = dict(os.environ, BEHAT_RUN_DIR=temp.name, GITHUB_ACTION_PATH=str(HERE),
                         BEHAT_WORKERS="4", DBTYPE="pgsql", DB_IMAGE_VERSION="17",
                         PATH=temp.name + ":" + os.environ["PATH"])
         self.command("docker", '''
 case "$1" in
   image) exit 1 ;;
   pull)
-    touch "$BEHAT_OBSERVATIONS/pulling"
-    while [ ! -e "$BEHAT_OBSERVATIONS/release" ]; do sleep 0.05; done
+    touch "$BEHAT_RUN_DIR/pulling"
+    while [ ! -e "$BEHAT_RUN_DIR/release" ]; do sleep 0.05; done
     ;;
   run)
-    echo "$@" > "$BEHAT_OBSERVATIONS/container"
-    echo 'fixture' > "$BEHAT_OBSERVATIONS/db.cid" ;;
-  exec) echo "$@" >> "$BEHAT_OBSERVATIONS/queries" ;;
-  container) test -f "$BEHAT_OBSERVATIONS/container" ;;
+    echo "$@" > "$BEHAT_RUN_DIR/container"
+    while [ "$1" != "--cidfile" ]; do shift; done
+    printf '%064d' 1 > "$2" ;;
+  exec) echo "$@" >> "$BEHAT_RUN_DIR/queries" ;;
+  container) test -f "$BEHAT_RUN_DIR/container" ;;
   inspect) echo false ;;
   logs) echo 'container diagnostics' ;;
-  rm) rm "$BEHAT_OBSERVATIONS/container" ;;
+  rm) test "$3" = "$(printf '%064d' 1)" && rm "$BEHAT_RUN_DIR/container" ;;
 esac''')
-        self.command("curl", '''cat "$BEHAT_OBSERVATIONS/status"''')
+        self.command("curl", '''cat "$BEHAT_RUN_DIR/status"''')
         self.addCleanup(self.service, "stop")
 
     def command(self, name, script):
@@ -49,21 +50,29 @@ esac''')
     def test_setup_overlaps_pull_and_gate_checks_all_slots(self):
         self.service("start")  # Must return even though the pull is blocked.
         self.assertFalse((self.root / "selenium.ready").exists())
-        (self.root / "status").write_text('{"value":{"ready":true,"nodes":[{"slots":[{},{},{},{}]}]}}')
+        chrome = {"stereotype": {"browserName": "chrome"}, "session": None}
+        node = {"availability": "UP", "maxSessions": 4, "slots": [chrome] * 4}
+        status = self.root / "status"
+        status.write_text(json.dumps({"value": {"ready": True, "nodes": [node]}}))
         (self.root / "release").touch()
         self.service("wait")
         self.assertIn("SE_NODE_MAX_SESSIONS=4", (self.root / "container").read_text())
         # A previously ready Grid can lose slots while Moodle is being prepared.
-        (self.root / "status").write_text('{"value":{"ready":true,"nodes":[{"slots":[{}]}]}}')
-        failure = self.service("wait", check=False)
-        self.assertNotEqual(failure.returncode, 0)
-        self.assertIn("container diagnostics", failure.stderr)
+        firefox = {"stereotype": {"browserName": "firefox"}, "session": None}
+        for change in ({"availability": "DOWN"}, {"maxSessions": 3},
+                       {"slots": [chrome] * 3 + [firefox]},
+                       {"slots": [chrome] * 3 + [dict(chrome, session={})]},
+                       {"slots": [chrome] * 4 + [dict(firefox, session={})]}):
+            status.write_text(json.dumps({"value": {"ready": True, "nodes": [dict(node, **change)]}}))
+            failure = self.service("wait", check=False)
+            self.assertNotEqual(failure.returncode, 0, change)
+            self.assertIn("container diagnostics", failure.stderr)
         self.service("stop")
         self.assertFalse((self.root / "container").exists())
 
     def test_database_wait_requires_seed_and_live_php_connection(self):
         self.addCleanup(self.service, "stop", "db")
-        self.command("php", 'grep -q "CREATE DATABASE ci_behat_0000" "$BEHAT_OBSERVATIONS/queries"')
+        self.command("php", 'grep -q "CREATE DATABASE ci_behat_0000" "$BEHAT_RUN_DIR/queries"')
         self.service("start", "db")
         self.assertFalse((self.root / "db.ready").exists())
         (self.root / "release").touch()

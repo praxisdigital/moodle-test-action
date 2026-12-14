@@ -18,8 +18,6 @@ jobs:
       # validation and the no-tests path without provisioning Moodle.
       - name: Load the Behat composite action
         uses: ./behat-test
-        with:
-          behat_workers: '2'
       - uses: actions/setup-node@v7
         with:
           node-version: '22'

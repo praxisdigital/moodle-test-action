@@ -1,24 +1,29 @@
 #!/usr/bin/env bash
 # Manage one job-owned service while PHP and Moodle setup proceed.
 set -euo pipefail
-root=${BEHAT_OBSERVATIONS:?}
+root=${BEHAT_RUN_DIR:?}
 service=$1
 state="$root/$service"
 name="$service-${root##*/}"
 
-mark() { python3 "$GITHUB_ACTION_PATH/capacity.py" mark "$service-$1"; }
 ready() {
   if [[ $service == db ]]; then
     bash "$GITHUB_ACTION_PATH/database.sh" check
     return
   fi
+  # A Grid can advertise slots for several browsers that share one session cap.
   curl -fsS --max-time 2 http://127.0.0.1:4444/status 2>/dev/null |
-    jq -e --argjson count "$BEHAT_WORKERS" '.value.ready and ([.value.nodes[].slots[]] | length >= $count)' >/dev/null
+    jq -e --argjson count "$BEHAT_WORKERS" '
+      .value.ready == true and ([
+        .value.nodes[] | select(.availability == "UP") |
+        ([.slots[] | select(.session != null)] | length) as $busy |
+        ([.slots[] | select(.session == null and .stereotype.browserName == "chrome")] | length) as $free |
+        [$free, ([0, .maxSessions - $busy] | max)] | min
+      ] | add >= $count)' >/dev/null
 }
 
 case "$2" in
   start)
-    mark start
     setsid bash "$0" "$service" prepare </dev/null >"$state.log" 2>&1 &
     echo "$!" > "$state.pid"
     ;;
@@ -53,22 +58,18 @@ case "$2" in
         sleep 2
       done
       if (( attempt == 30 )); then
-        echo "Selenium did not advertise $BEHAT_WORKERS slots."
+        echo "Selenium did not provide $BEHAT_WORKERS free Chrome slots."
         exit 1
       fi
     fi
-    mark ready
     touch "$state.ready"
     ;;
   wait)
-    mark wait
     # Allow for an in-progress image pull as well as service startup.
     until [[ -e "$state.finished" ]] || ! kill -0 "$(cat "$state.pid")" 2>/dev/null || (( SECONDS >= 450 )); do
       sleep 0.25
     done
-    if [[ -e "$state.ready" ]] && ready; then
-      mark available
-    else
+    if [[ ! -e "$state.ready" ]] || ! ready; then
       cat "$state.log" >&2
       docker logs --tail 60 "$name" >&2 || true
       echo "::error::$service failed to start or is no longer ready."
@@ -82,10 +83,14 @@ case "$2" in
     if [[ ! -e "$state.finished" && -s "$state.pid" ]]; then
       kill -TERM -- "-$(cat "$state.pid")" 2>/dev/null || true
     fi
-    if docker container inspect "$name" >/dev/null 2>&1; then
+    # Never remove another job's container if docker run failed on a name collision.
+    if [[ -s "$state.cid" ]]; then
+      cid=$(cat "$state.cid")
+      [[ $cid =~ ^[0-9a-f]{64}$ ]] || exit 1
+      if ! docker container inspect "$cid" >/dev/null 2>&1; then exit 0; fi
       # Let the database remove its own socket and lock files on the runner.
-      if [[ $service == db ]]; then docker stop -t 5 "$name" >/dev/null || true; fi
-      docker rm -fv "$name"
+      if [[ $service == db ]]; then docker stop -t 5 "$cid" >/dev/null || true; fi
+      docker rm -fv "$cid"
     fi
     ;;
   *) exit 2 ;;

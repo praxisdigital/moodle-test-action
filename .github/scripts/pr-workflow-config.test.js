@@ -5,11 +5,25 @@ const assert = require('node:assert/strict');
 const { parsePrWorkflow, resolvePrConfig } = require('./pr-workflow-config');
 const { legacyRows } = require('./resolve-matrix');
 
-test('on-demand Behat uses the PR worker count and defaults to serial', () => {
-  assert.equal(resolvePrConfig({}).behat_workers, '1');
-  assert.equal(resolvePrConfig({behat_workers: '4'}).behat_workers, '4');
+test('Behat uses the same worker default for workflows, actions and on-demand runs', () => {
+  const fs = require('node:fs');
+  const YAML = require('yaml');
+  const read = path => YAML.parse(fs.readFileSync(path, 'utf8'));
+  const defaultWorkers = resolvePrConfig({}).behat_workers;
+  assert.equal(defaultWorkers, '2');
+  assert.equal(read('.github/workflows/ci.yml').on.workflow_call.inputs.behat_workers.default, defaultWorkers);
+  for (const path of ['action.yml', 'behat-test/action.yml']) {
+    assert.equal(read(path).inputs.behat_workers.default, defaultWorkers);
+  }
+});
+
+test('on-demand Behat respects serial and parallel overrides and rejects invalid counts', () => {
+  for (const count of ['1', '4']) {
+    const pr = parsePrWorkflow(caller(`    with:\n      behat_workers: '${count}'\n`));
+    assert.equal(resolvePrConfig(pr).behat_workers, count);
+  }
   for (const count of ['0', '-1', '1.5', 'many', '1000']) {
-    assert.throws(() => resolvePrConfig({behat_workers: count}), /behat_workers/);
+    assert.throws(() => resolvePrConfig({ behat_workers: count }), /behat_workers/);
   }
 });
 

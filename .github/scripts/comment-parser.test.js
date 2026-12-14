@@ -9,7 +9,8 @@ const action = YAML.parse(fs.readFileSync('comment-parser/action.yml', 'utf8'));
 const script = action.runs.steps[0].with.script;
 const runScript = new (Object.getPrototypeOf(async function () {}).constructor)('github', 'context', 'core', 'process', script);
 
-const parse = async ({ token = true, state = 'active', role = 'member', error, username = 'requester', eventName = 'issue_comment' } = {}) => {
+const parse = async ({ token = true, state = 'active', role = 'member', error, username = 'requester', eventName = 'issue_comment',
+  body = '#behat @javascript' } = {}) => {
   const outputs = {};
   const requests = [];
   const context = {
@@ -17,9 +18,9 @@ const parse = async ({ token = true, state = 'active', role = 'member', error, u
     repo: { owner: 'my-org', repo: 'plugin' },
     payload: {
       issue: { number: 12, pull_request: {} },
-      comment: { body: '#behat @javascript', user: username ? { login: username } : undefined },
+      comment: { body, user: username ? { login: username } : undefined },
       pull_request: eventName === 'issue_comment' ? undefined : { number: 12, head: { sha: 'abc123' } },
-      review: { body: '#behat @javascript', user: username ? { login: username } : undefined },
+      review: { body, user: username ? { login: username } : undefined },
     },
   };
   const github = {
@@ -47,6 +48,11 @@ test('active organization members can request Behat', async () => {
   assert.equal(outputs.behat_tag_arguments, '--tags=@javascript');
   assert.deepEqual(requests, [{ org: 'my-org', username: 'requester' }]);
   assert.equal((await parse({ role: 'admin' })).outputs.is_behat_comment, 'true');
+});
+
+test('multiple on-demand tags use the Gherkin OR operator', async () => {
+  const { outputs } = await parse({ body: '#behat @selected @other @selected' });
+  assert.equal(outputs.behat_tag_arguments, '--tags=@selected,@other');
 });
 
 test('outside users, pending members, and failed lookups cannot request Behat', async () => {

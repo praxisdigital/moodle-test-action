@@ -112,7 +112,7 @@ These are set under the caller job's `with:` (not by an organization/repository 
 | `run_behat` | `'true'`; Behat runs for `#behat` comments, manual dispatch and stable-branch pushes. Set `behat_on_pull_request: 'true'` to run it on ordinary PRs too. |
 | `behat_on_pull_request` | `'false'`; controls automatic Behat on PRs. |
 | `behat_increase_timeout` | `'2'` multiplier; `'0'` disables the increase. |
-| `behat_workers` | `'1'` (serial). Set e.g. `'2'` to run concurrent Behat workers inside each selected matrix job. |
+| `behat_workers` | `'2'` workers per Behat matrix job. Set `'1'` to use Moodle's native serial runner. |
 | `behat_step_timeout_minutes` | `'45'` minute step limit. |
 | `post_no_tests_comment` | For `#behat`, defaults to `'true'`; otherwise `'false'`. |
 | `post_commands_comment` | `'true'`; posts command help when a PR is opened. |
@@ -283,50 +283,10 @@ If no `tests/behat/*.feature` files exist, the Behat job exits successfully and 
 
 ### Parallel Behat in one job
 
-Set `behat_workers: '2'` under the caller job's `with:` (also available on the
-root action and `behat-test`). The same setting applies to authorized `#behat`
-comments. Each matrix job initializes one clean site, discovers the selected
-scenarios with the installed Behat's dry run, and clones only the workers it
-needs. Each worker has its own MySQL or PostgreSQL database, dataroot, web
-server (384 MiB OPcache), and headless Chrome session. Outline examples stay
-together. The log shows combined step results and wall time; failures include
-worker diagnostics.
-The parallel step's `behat_step_timeout_minutes` budget includes initialization
-and cloning. Cancelling the job or exceeding that timeout stops its workers.
-Worker logs and Moodle faildumps are under `behat-reports/` in failure artifacts.
-
-Parallel jobs start Selenium and the database while setting up PHP and checking
-out Moodle. The disposable database stores its data on `tmpfs` and exposes only
-a job-local Unix socket. PostgreSQL uses asynchronous commits and MySQL skips
-binary logging. The action checks that PHP can query the seed database before
-loading Moodle. Behat waits for a ready Grid with at least `behat_workers` slots.
-
-The job summary separates service startup from time spent waiting, then shows
-init, discovery, cloning, execution and each worker's scenario count and finish
-time. The `behat-capacity-*` artifact includes the summary, phase and scenario
-timings in `events.jsonl`, and five-second Linux samples in `samples.csv`, even
-on successful runs. Scenario timings are diagnostic. Within each suite, the
-runner assigns `@javascript` selectors first, then lighter selectors, largest
-first in each group. Each JavaScript step counts as four ordinary steps when
-balancing estimated load. Workers get one list per suite so Behat stays running
-between scenarios.
-CPU shares are percentages of total runner capacity for the Selenium and database
-containers and sampled PHP processes. Short-lived processes between samples may
-be missed. Missing readings (for example, without readable cgroup v2) are
-unavailable, not zero. Compare jobs with matching revisions and matrix targets.
-
-On Moodle versions with the ES-module controller, parallel workers use the
-runner's nginx, when available, to cache successful JavaScript responses from
-`/r.php/core/esm/<revision>/` marked `public, immutable`. Each worker has a
-private, job-local cache; pages and AJAX requests go directly through to Moodle.
-The capacity summary shows cache hits versus requests forwarded to PHP, plus
-OPcache memory, hits, misses and restarts from each surviving PHP web server.
-Unexpected server exits identify the worker, process and signal or exit code.
-The worker's `batch-*.scenarios.jsonl` records the start of each scenario so
-an interrupted run can be traced to a feature and line.
-
-When trialling a feature branch, replace `master` in **both** places below so
-the reusable workflow and its subactions come from the same ref:
+Behat uses up to **two workers** by default, including for authorized `#behat`
+comments. Workers share a runner and report one result per matrix job. PHPUnit
+runs in separate matrix jobs. To use Moodle's native serial `run.php` instead,
+set `behat_workers` under the caller job's `with:`:
 
 ```yaml
 jobs:
@@ -334,17 +294,31 @@ jobs:
     uses: praxisdigital/moodle-test-action/.github/workflows/ci.yml@master
     secrets: inherit
     with:
-      action_ref: master
-      behat_workers: '2'
+      behat_workers: '1'
 ```
 
-The parallel runner accepts `--tags`, `--name`, `--suite`, `--profile`, `--role`,
+The root action and `behat-test` accept the same input. The parallel runner
+accepts `--tags`, `--name`, `--suite`, `--profile`, `--role`,
 `--narrative`, `--dry-run`, `--strict`, `--stop-on-failure` (per worker),
 `--verbose`, and `--allow-no-tests` where supported by the installed Behat.
-Keep `behat_workers: '1'` for other native `run.php` arguments. Start with two
-workers and compare passing **whole-job** times on your runner before increasing
-the count: PHP, the database, and all Chrome sessions share that runner's CPU
-and memory.
+Set `behat_workers: '1'` for other native `run.php` arguments, such as `--rerun`.
+
+Parallel jobs start Selenium and a disposable database during setup. The action
+checks for enough free Chrome slots and verifies the database connection over
+a job-local Unix socket. It initializes Moodle once, discovers scenarios with
+Behat's dry run and clones only the workers needed. Each worker has a separate
+database, dataroot, PHP server and browser session. The database uses `tmpfs`;
+PostgreSQL uses asynchronous commits and MySQL skips binary logging. When nginx
+and Moodle's ES-module controller are available, each worker privately caches
+versioned JavaScript marked `public, immutable`.
+
+Within each suite, the runner assigns `@javascript` scenarios first, weighting
+each browser step as four ordinary steps. Outline examples stay together and
+Behat runs continuously within a batch. The log shows combined progress, worker
+finish times and wall time. Missing, duplicate or unexpected scenario results
+and mismatched step totals fail the job. The parallel `behat_step_timeout_minutes`
+limit includes initialization and cloning. Failure artifacts include worker logs,
+scenario events and Moodle faildumps under `behat-reports/`.
 
 ## Root Action Usage
 
@@ -366,7 +340,6 @@ The root action is a compatibility wrapper. It runs PHPUnit by default and Behat
     dbtype: 'mysqli'
     dependencies: |
       praxisdigital/local_pxsdk@master
-    action_ref: 'mma_BehatOnDemand'
     PRIVATE_REPO_TOKEN: ${{ steps.app-token.outputs.token }}
 ```
 

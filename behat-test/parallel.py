@@ -12,8 +12,7 @@ import subprocess
 import sys
 import time
 
-from capacity import record
-from web_server import observe_servers, start_server
+from web_server import start_server
 
 HERE = Path(__file__).resolve().parent
 MARKS = {0: ".", 10: "-", 20: "P", 30: "U", 99: "F"}
@@ -45,7 +44,6 @@ class Children:
             status = server.poll()
             if status is not None:
                 reason = signal.Signals(-status).name if status < 0 else f"exit status {status}"
-                record("server-exit", worker=worker, service=service, pid=server.pid, reason=reason)
                 raise RuntimeError(f"Worker {worker} {service} (PID {server.pid}) exited: {reason}; "
                                    f"see {worker_key(worker)}/server.log")
 
@@ -100,7 +98,12 @@ def partition(events, workers):
     """Keep outline rows together. Partition independently per suite because
     each Behat process has one suite/config and one list of original selectors."""
     suites = {}
+    seen = set()
     for kind, suite, selector, line, steps, result, javascript in events:
+        identity = (suite, selector, line)
+        if kind != "scenario" or identity in seen:
+            raise RuntimeError(f"Invalid or duplicate discovery result: {identity}")
+        seen.add(identity)
         suites.setdefault(suite, {}).setdefault(selector, []).append((line, steps, javascript))
     queue = []
     for suite, selectors in suites.items():
@@ -229,7 +232,7 @@ def diagnostics(log):
 
 
 def run_batches(children, workspace, moodle, reports, args, queue, workers, total):
-    record("execute", workers=workers, steps=total)
+    started = time.monotonic()
     progress = Progress(total)
     batch_scenarios = collections.Counter()
     active = {}
@@ -250,8 +253,6 @@ def run_batches(children, workspace, moodle, reports, args, queue, workers, tota
                             expected.subtract([tuple(event[1:4])])
                             progress.scenarios[event[5]] += 1
                             batch_scenarios[i] += 1
-                            record("scenario", worker=i, suite=event[1], selector=Path(event[2]).name,
-                                   line=event[3], status=event[5], javascript=event[6], seconds=event[7])
                         elif event[0] == "end":
                             ended = True
                     active[i] = proc, reader, expected, ended, log
@@ -259,9 +260,11 @@ def run_batches(children, workspace, moodle, reports, args, queue, workers, tota
                         continue
                     reader.close()
                     del active[i]
-                    record("batch-done", worker=i, scenarios=batch_scenarios.pop(i, 0), status=status)
+                    progress.end_line()
+                    print(f"[worker {i}] Finished after {time.monotonic() - started:.2f}s; "
+                          f"scenarios reported: {batch_scenarios.pop(i, 0)}")
                     if status or not ended or any(expected.values()):
-                        failed.append((i, status, ended and not any(expected.values()), log))
+                        failed.append((i, status, ended, expected, log))
                     children.retire(proc)
                 if queue:
                     suite, paths, expected = queue.popleft()
@@ -271,15 +274,20 @@ def run_batches(children, workspace, moodle, reports, args, queue, workers, tota
                     target.write_text("\n".join(paths) + "\n")
                     flags = [a for a in args if not a.startswith("--suite=")]
                     progress.end_line()
-                    print(f"[worker {i}, suite {suite}] Starting {len(paths)} scenario definitions")
+                    print(f"[worker {i}, suite {suite}] Starting batch; scenario definitions: {len(paths)}")
                     proc, events, log = launch(children, workspace, moodle, report, i, flags + [f"--suite={suite}"], target)
                     active[i] = proc, streams.enter_context(events.open()), expected, False, log
             if time.monotonic() - progress.last >= 10:
                 progress.end_line()
             time.sleep(0.05)
     progress.end_line()
-    for i, status, complete, log in failed:
+    for i, status, ended, expected, log in failed:
+        complete = ended and not any(expected.values())
         print(f"[worker {i}, exit {status}] {log.name}" + ("" if complete else " — incomplete scenario report"))
+        for (suite, selector, line), count in expected.items():
+            if count:
+                reason = "Missing" if count > 0 else "Unexpected or duplicate"
+                print(f"{reason} scenario: {suite} {selector.rsplit(':', 1)[0]}:{line}")
         print(diagnostics(log))
     progress.summary()
     if progress.done != total:
@@ -297,11 +305,9 @@ def run(children, feature_dir, resources):
     args = behat_args()
     reports = workspace / "behat-reports"
     seed_report = reports / worker_key(0)
-    caches = [start_server(children, 0, seed_report, public, resources)]
+    start_server(children, 0, seed_report, public, resources)
     print("Initializing one clean Behat site")
-    record("init")
     children.run(["php", public / "admin/tool/behat/cli/init.php"], cwd=moodle)
-    record("init-end")
     # Use Behat itself to resolve the current profile, suite, name/tag filters,
     # backgrounds and outline examples, without executing step definitions.
     discovery_args = [a for a in args if a not in ("--strict", "--stop-on-failure", "--dry-run")]
@@ -318,9 +324,10 @@ def run(children, feature_dir, resources):
     queue = partition(records, workers)
     workers = min(workers, len(queue))
     total = sum(row[4] for row in records)
-    record("clone", workers=workers, scenarios=len(records))
     print(f"Selected {len(records)} scenarios, {total} steps; using {workers} workers")
     if not workers:
+        if "--allow-no-tests" not in args:
+            raise RuntimeError("No matching Behat scenarios were discovered")
         return 0
     database = ["bash", HERE / "database.sh"]
     if workers > 1:
@@ -335,16 +342,8 @@ def run(children, feature_dir, resources):
         for proc in imports:
             children.wait(proc)
     for i in range(1, workers):
-        caches.append(start_server(children, i, reports / worker_key(i), public, resources))
-    try:
-        return run_batches(children, workspace, moodle, reports, args, queue, workers, total)
-    finally:
-        record("execute-end")
-        if os.environ.get("BEHAT_OBSERVATIONS") and not children.signal:
-            try:
-                observe_servers(public, caches, children)
-            except OSError as error:
-                print(f"No web server measurements: {error}", file=sys.stderr)
+        start_server(children, i, reports / worker_key(i), public, resources)
+    return run_batches(children, workspace, moodle, reports, args, queue, workers, total)
 
 
 def main():
@@ -362,7 +361,6 @@ def main():
             print(f"Behat run failed: {error}", file=sys.stderr)
             status = 1
         finally:
-            record("end")
             children.close()
     if children.signal:
         status = 128 + children.signal

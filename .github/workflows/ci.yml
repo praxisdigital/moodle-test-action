@@ -39,10 +39,10 @@ on:
         type: string
         default: 'false'
       behat_workers:
-        description: 'Number of isolated Behat workers per matrix job'
+        description: 'Behat workers per matrix job (2 by default; 1 uses Moodle’s serial runner)'
         required: false
         type: string
-        default: '1'
+        default: '2'
       plugin_component:
         description: 'Moodle plugin component name'
         required: false

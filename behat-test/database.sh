@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Only operates on the disposable database created by this invocation.
 set -euo pipefail
-root=${BEHAT_OBSERVATIONS:?}
+root=${BEHAT_RUN_DIR:?}
 cidfile="$root/db.cid"
 seed=ci_behat_0000
 snapshot="$root/behat-seed.sql"
@@ -57,7 +57,7 @@ case "$1" in
     # Use the same socket, credentials and PHP driver as Moodle.
     php <<'PHP'
 <?php
-$dir = getenv('BEHAT_OBSERVATIONS') . '/socket';
+$dir = getenv('BEHAT_RUN_DIR') . '/socket';
 if (getenv('DBTYPE') === 'mysqli') {
     $db = new mysqli('localhost', 'test', 'test', 'ci_behat_0000', 0, "$dir/mysqld.sock");
     exit($db->connect_errno || !$db->query('SELECT 1') ? 1 : 0);

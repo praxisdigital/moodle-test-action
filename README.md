@@ -112,6 +112,7 @@ These are set under the caller job's `with:` (not by an organization/repository 
 | `run_behat` | `'true'`; Behat runs for `#behat` comments, manual dispatch and stable-branch pushes. Set `behat_on_pull_request: 'true'` to run it on ordinary PRs too. |
 | `behat_on_pull_request` | `'false'`; controls automatic Behat on PRs. |
 | `behat_increase_timeout` | `'2'` multiplier; `'0'` disables the increase. |
+| `behat_workers` | `'1'` (serial). Set e.g. `'2'` to run concurrent Behat workers inside each selected matrix job. |
 | `behat_step_timeout_minutes` | `'45'` minute step limit. |
 | `post_no_tests_comment` | For `#behat`, defaults to `'true'`; otherwise `'false'`. |
 | `post_commands_comment` | `'true'`; posts command help when a PR is opened. |
@@ -279,6 +280,40 @@ Tagged Behat runs are supported:
 Only tags matching `@[A-Za-z0-9_-]+` are accepted. Multiple tags are passed as an OR expression.
 
 If no `tests/behat/*.feature` files exist, the Behat job exits successfully and can optionally comment on the PR with `post_no_tests_comment: 'true'`.
+
+### Parallel Behat in one job
+
+Set `behat_workers: '2'` under the caller job's `with:` (also available on the
+root action and `behat-test`). The same setting applies to authorized `#behat`
+comments. Each matrix job initializes one clean site, discovers the selected
+scenarios with the installed Behat's dry run, and clones only the workers it
+needs. Each worker has its own MySQL or PostgreSQL database, dataroot, web
+server, and headless Chrome session. Outline examples stay together. The log
+shows combined step results and wall time; failures include worker diagnostics.
+The parallel step's `behat_step_timeout_minutes` budget includes initialization
+and cloning. Cancelling the job or exceeding that timeout stops its workers.
+Worker logs and Moodle faildumps are under `behat-reports/` in failure artifacts.
+
+When trialling a feature branch, replace `master` in **both** places below so
+the reusable workflow and its subactions come from the same ref:
+
+```yaml
+jobs:
+  ci:
+    uses: praxisdigital/moodle-test-action/.github/workflows/ci.yml@master
+    secrets: inherit
+    with:
+      action_ref: master
+      behat_workers: '2'
+```
+
+The parallel runner accepts `--tags`, `--name`, `--suite`, `--profile`, `--role`,
+`--narrative`, `--dry-run`, `--strict`, `--stop-on-failure` (per worker),
+`--verbose`, and `--allow-no-tests` where supported by the installed Behat.
+Keep `behat_workers: '1'` for other native `run.php` arguments. Start with two
+workers and compare passing **whole-job** times on your runner before increasing
+the count: PHP, the database, and all Chrome sessions share that runner's CPU
+and memory.
 
 ## Root Action Usage
 

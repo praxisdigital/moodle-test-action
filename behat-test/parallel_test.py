@@ -1,0 +1,153 @@
+import collections
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+import parallel
+
+
+class ParallelBehatTest(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get("BEHAT_TEST_PROJECT"), "requires Composer Behat installation")
+    def test_native_discovery_execution_and_worker_failure(self):
+        project = Path(os.environ["BEHAT_TEST_PROJECT"]).resolve()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            features = root / "features"
+            features.mkdir()
+            (features / "sample.feature").write_text("""Feature: Worker reporting
+  Background:
+    Given a passing step
+  @selected
+  Scenario Outline: An example
+    Given a passing step
+    Examples:
+      | case |
+      | one  |
+      | two  |
+  @selected
+  Scenario: A failure
+    When the step fails
+    Then a passing step
+  Scenario: Not selected
+    Given a passing step
+""")
+            (features / "FeatureContext.php").write_text("""<?php
+class FeatureContext implements Behat\\Behat\\Context\\Context {
+    /** @Given a passing step */
+    public function passing() {}
+    /** @When the step fails */
+    public function failing() { throw new RuntimeException('Deliberate fixture failure'); }
+}
+""")
+            reports = root / "reports"
+            for worker in range(2):
+                key = parallel.worker_key(worker)
+                config = root / key / "behatrun/behat"
+                config.mkdir(parents=True)
+                # JSON is a YAML subset, so no additional Python dependencies.
+                (config / "behat.yml").write_text(json.dumps({"default": {"autoload": {"": str(features)},
+                    "suites": {"default": {"paths": [str(features)], "contexts": ["FeatureContext"]}}}}))
+                (reports / key).mkdir(parents=True)
+            children = parallel.Children()
+            self.addCleanup(children.close)
+            args = ["--tags=@selected"]
+            proc, events, log = parallel.launch(children, root, project, reports / parallel.worker_key(0),
+                                               0, args + ["--dry-run"], features, discover=True)
+            proc.wait(timeout=30)
+            self.assertEqual(proc.returncode, 0, log.read_text())
+            children.retire(proc)
+            records = [json.loads(line) for line in events.read_text().splitlines()]
+            self.assertEqual(records.pop(), ["end"])
+            self.assertEqual(len(records), 3)
+            self.assertEqual(sum(row[4] for row in records), 7)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                status = parallel.run_batches(children, root, project, reports, args,
+                                              parallel.partition(records, 2), 2, 7)
+            self.assertEqual(status, 1)
+            self.assertIn("3 scenarios (2 passed, 1 failed)", output.getvalue())
+            self.assertIn("7 steps (5 passed, 1 failed, 1 skipped)", output.getvalue())
+            self.assertIn("Deliberate fixture failure", output.getvalue())
+            self.assertIn("sample.feature:12", output.getvalue())
+            self.assertNotIn("incomplete scenario report", output.getvalue())
+
+    def test_outlines_are_indivisible_and_suites_stay_separate(self):
+        examples = [["scenario", "default", "x.feature:2", i, 4, 10] for i in (9, 10, 11)]
+        others = [["scenario", suite, "x.feature:20", 20, 2, 10] for suite in ("default", "theme")]
+        batches = parallel.partition(examples + others, 16)
+        self.assertEqual(len(batches), 3)
+        suite, selectors, expected = batches[0]
+        self.assertEqual((suite, selectors), ("default", ["x.feature:2"]))
+        self.assertEqual(sum(expected.values()), 3)
+
+    def test_complete_zero_exit_does_not_hide_duplicate_or_missing_scenarios(self):
+        expected = collections.Counter({("default", "x.feature:2", 2): 1, ("default", "x.feature:5", 5): 1})
+        with tempfile.TemporaryDirectory() as temp:
+            reports = Path(temp)
+            (reports / parallel.worker_key(0)).mkdir()
+            children = parallel.Children()
+            self.addCleanup(children.close)
+
+            def launch(children, workspace, moodle, report, worker, args, target):
+                events = report / "events"
+                lines = [["step", 0], ["scenario", "default", "x.feature:2", 2, 1, 0]] * 2 + [["end"]]
+                events.write_text("".join(json.dumps(line) + "\n" for line in lines))
+                log = report / "output"
+                log.write_text("native diagnostics")
+                return children.start(["true"]), events, log
+
+            queue = collections.deque([("default", ["x.feature:2", "x.feature:5"], expected)])
+            output = io.StringIO()
+            with patch.object(parallel, "launch", launch), contextlib.redirect_stdout(output):
+                status = parallel.run_batches(children, reports, reports, reports, [], queue, 1, 2)
+            self.assertEqual(status, 1)
+            self.assertIn("incomplete scenario report", output.getvalue())
+
+    def test_interrupt_stops_the_worker_subprocess_and_its_launcher(self):
+        children = parallel.Children()
+        self.addCleanup(children.close)
+        # Like Composer's Xdebug handler, the launcher ignores INT and waits;
+        # the worker must receive the group signal directly.
+        worker = ("import signal,time; signal.signal(signal.SIGINT, lambda *_: exit(0));"
+                  "print('ready', flush=True); time.sleep(20)")
+        launcher = ("import signal,subprocess,sys; signal.signal(signal.SIGINT, signal.SIG_IGN);"
+                    "sys.exit(subprocess.call([sys.executable,'-c',sys.argv[1]]))")
+        proc = children.start([sys.executable, "-c", launcher, worker], stdout=subprocess.PIPE)
+        self.assertEqual(proc.stdout.readline(), b"ready\n")
+        proc.stdout.close()
+        children.interrupt(signal.SIGTERM, None)
+        with self.assertRaises(parallel.Interrupted) as stopped:
+            children.check()
+        self.assertEqual(stopped.exception.status, 143)
+        children.close()
+        self.assertEqual(proc.returncode, 0)
+        with self.assertRaises(ProcessLookupError):
+            os.killpg(proc.pid, 0)
+
+    def test_selection_arguments_are_passed_literally(self):
+        with patch.dict(os.environ, ADDITIONAL_BEHAT_ARGUMENTS='--tags="@a||@b" --name "two words" --dry-run'):
+            self.assertEqual(parallel.behat_args(), ["--tags=@a||@b", "--name=two words", "--dry-run"])
+        with patch.dict(os.environ, ADDITIONAL_BEHAT_ARGUMENTS="--config /other"):
+            with self.assertRaisesRegex(ValueError, "unsupported"):
+                parallel.behat_args()
+
+    def test_deadline_stops_the_process_and_reports_timeout(self):
+        children = parallel.Children()
+        self.addCleanup(children.close)
+        proc = children.start(["sleep", "30"])
+        children.deadline = time.monotonic() - 1
+        with self.assertRaises(parallel.Interrupted) as stopped:
+            children.wait(proc)
+        self.assertEqual(stopped.exception.status, 124)
+        children.close()
+        with self.assertRaises(ProcessLookupError):
+            os.killpg(proc.pid, 0)

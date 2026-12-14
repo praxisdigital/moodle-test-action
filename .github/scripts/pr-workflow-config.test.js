@@ -5,6 +5,14 @@ const assert = require('node:assert/strict');
 const { parsePrWorkflow, resolvePrConfig } = require('./pr-workflow-config');
 const { legacyRows } = require('./resolve-matrix');
 
+test('on-demand Behat uses the PR worker count and defaults to serial', () => {
+  assert.equal(resolvePrConfig({}).behat_workers, '1');
+  assert.equal(resolvePrConfig({behat_workers: '4'}).behat_workers, '4');
+  for (const count of ['0', '-1', '1.5', 'many', '1000']) {
+    assert.throws(() => resolvePrConfig({behat_workers: count}), /behat_workers/);
+  }
+});
+
 test('repository product variable is respected and explicit PR input overrides it', () => {
   assert.equal(resolvePrConfig({}, {products: '["moodle"]'}).products, '["moodle"]');
   assert.equal(resolvePrConfig({products: '["workplace"]'}, {products: '["moodle"]'}).products, '["workplace"]');

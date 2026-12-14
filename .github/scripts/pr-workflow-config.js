@@ -84,6 +84,7 @@ const resolvePrConfig = (pr, vars = {}, defaultOrg = '') => {
     db_types: parseList('db_types', value('db_types', 'db_types'), ['mysqli']),
     dependencies: parseDependencies(value('dependencies', 'dependencies')),
     run_behat: value('run_behat') || 'true',
+    behat_workers: value('behat_workers') || '2',
     additional_behat_arguments: value('additional_behat_arguments', 'additional_behat_arguments'),
     behat_increase_timeout: value('behat_increase_timeout') || '2',
     behat_step_timeout_minutes: value('behat_step_timeout_minutes') || '45',
@@ -96,6 +97,7 @@ const resolvePrConfig = (pr, vars = {}, defaultOrg = '') => {
   if (config.db_types.some(db => !['mysqli', 'pgsql', 'sqlsrv'].includes(db))) {
     throw new Error('PR ci.yml db_types must contain only mysqli, pgsql or sqlsrv');
   }
+  if (!/^[1-9]\d{0,2}$/.test(config.behat_workers)) throw new Error('behat_workers must be an integer from 1 to 999');
   return config;
 };
 

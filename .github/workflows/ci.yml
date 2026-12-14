@@ -38,6 +38,11 @@ on:
         required: false
         type: string
         default: 'false'
+      behat_workers:
+        description: 'Behat workers per matrix job (2 by default; 1 uses Moodle’s serial runner)'
+        required: false
+        type: string
+        default: '2'
       plugin_component:
         description: 'Moodle plugin component name'
         required: false
@@ -171,6 +176,7 @@ jobs:
       behat_tag_arguments: ${{ steps.command.outputs.behat_tag_arguments }}
       checkout_ref: ${{ steps.plugin-sha.outputs.sha }}
       behat_arguments: ${{ steps.matrix.outputs.behat_arguments }}
+      behat_workers: ${{ steps.matrix.outputs.behat_workers }}
       behat_increase_timeout: ${{ steps.matrix.outputs.behat_increase_timeout }}
       behat_step_timeout_minutes: ${{ steps.matrix.outputs.behat_step_timeout_minutes }}
       post_no_tests_comment: ${{ steps.matrix.outputs.post_no_tests_comment }}
@@ -522,6 +528,7 @@ jobs:
           VAR_BEHAT_ARGUMENTS: ${{ vars.MOODLE_ADDITIONAL_BEHAT_ARGUMENTS || '' }}
           DEFAULT_BEHAT_ARGUMENTS: ${{ inputs.additional_behat_arguments || vars.MOODLE_ADDITIONAL_BEHAT_ARGUMENTS || '' }}
           DEFAULT_BEHAT_TIMEOUT: ${{ inputs.behat_increase_timeout }}
+          BEHAT_WORKERS: ${{ inputs.behat_workers }}
           DEFAULT_BEHAT_STEP_TIMEOUT: ${{ inputs.behat_step_timeout_minutes }}
           DEFAULT_POST_NO_TESTS_COMMENT: ${{ inputs.post_no_tests_comment || (steps.command.outputs.is_behat_comment == 'true' && 'true' || 'false') }}
           DEFAULT_ORG: ${{ inputs.org || vars.MOODLE_ORG || github.repository_owner }}
@@ -580,6 +587,7 @@ jobs:
             }
             core.info(`Generated ${rows.length} test matrix row(s).`);
             core.setOutput('behat_arguments', prConfig?.additional_behat_arguments ?? process.env.DEFAULT_BEHAT_ARGUMENTS);
+            core.setOutput('behat_workers', prConfig?.behat_workers || process.env.BEHAT_WORKERS);
             core.setOutput('behat_increase_timeout', prConfig?.behat_increase_timeout || process.env.DEFAULT_BEHAT_TIMEOUT);
             core.setOutput('behat_step_timeout_minutes', prConfig?.behat_step_timeout_minutes || process.env.DEFAULT_BEHAT_STEP_TIMEOUT);
             core.setOutput('post_no_tests_comment', prConfig?.post_no_tests_comment || process.env.DEFAULT_POST_NO_TESTS_COMMENT);
@@ -827,6 +835,7 @@ jobs:
           moodle_repository: ${{ matrix.moodle_repository }}
           dependencies: ${{ matrix.dependencies }}
           additional_behat_arguments: ${{ format('{0} {1}', needs.setup.outputs.behat_arguments, needs.setup.outputs.behat_tag_arguments) }}
+          behat_workers: ${{ needs.setup.outputs.behat_workers }}
           behat_increase_timeout: ${{ needs.setup.outputs.behat_increase_timeout }}
           behat_step_timeout_minutes: ${{ needs.setup.outputs.behat_step_timeout_minutes }}
           post_no_tests_comment: ${{ needs.setup.outputs.post_no_tests_comment }}

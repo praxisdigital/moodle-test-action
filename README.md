@@ -112,6 +112,7 @@ These are set under the caller job's `with:` (not by an organization/repository 
 | `run_behat` | `'true'`; Behat runs for `#behat` comments, manual dispatch and stable-branch pushes. Set `behat_on_pull_request: 'true'` to run it on ordinary PRs too. |
 | `behat_on_pull_request` | `'false'`; controls automatic Behat on PRs. |
 | `behat_increase_timeout` | `'2'` multiplier; `'0'` disables the increase. |
+| `behat_workers` | `'2'` workers per Behat matrix job. Set `'1'` to use Moodle's native serial runner. |
 | `behat_step_timeout_minutes` | `'45'` minute step limit. |
 | `post_no_tests_comment` | For `#behat`, defaults to `'true'`; otherwise `'false'`. |
 | `post_commands_comment` | `'true'`; posts command help when a PR is opened. |
@@ -280,6 +281,47 @@ Only tags matching `@[A-Za-z0-9_-]+` are accepted. Multiple tags are passed as a
 
 If no `tests/behat/*.feature` files exist, the Behat job exits successfully and can optionally comment on the PR with `post_no_tests_comment: 'true'`.
 
+### Parallel Behat in one job
+
+Behat uses up to **two workers** by default, including for authorized `#behat`
+comments. Workers share a runner and report one result per matrix job. PHPUnit
+runs in separate matrix jobs. To use Moodle's native serial `run.php` instead,
+set `behat_workers` under the caller job's `with:`:
+
+```yaml
+jobs:
+  ci:
+    uses: praxisdigital/moodle-test-action/.github/workflows/ci.yml@master
+    secrets: inherit
+    with:
+      behat_workers: '1'
+```
+
+The root action and `behat-test` accept the same input. The parallel runner
+accepts `--tags`, `--name`, `--suite`, `--profile`, `--role`,
+`--narrative`, `--dry-run`, `--strict`, `--stop-on-failure` (per batch),
+`--verbose`, and `--allow-no-tests` where supported by the installed Behat.
+`--stop-on-failure` stops the current Behat process. Other batches continue,
+including later suites assigned to the same worker. The job still fails.
+Set `behat_workers: '1'` for other native `run.php` arguments, such as `--rerun`.
+
+Parallel jobs start Selenium and a disposable database during setup. The action
+checks for enough free Chrome slots and verifies the database connection over
+a job-local Unix socket. It initializes Moodle once, discovers scenarios with
+Behat's dry run and clones only the workers needed. Each worker has a separate
+database, dataroot, PHP server and browser session. The database uses `tmpfs`;
+PostgreSQL uses asynchronous commits and MySQL skips binary logging. When nginx
+and Moodle's ES-module controller are available, each worker privately caches
+versioned JavaScript marked `public, immutable`.
+
+Within each suite, the runner assigns `@javascript` scenarios first, weighting
+each browser step as four ordinary steps. Outline examples stay together and
+Behat runs continuously within a batch. The log shows combined progress, worker
+finish times and wall time. Missing, duplicate or unexpected scenario results
+and mismatched step totals fail the job. The parallel `behat_step_timeout_minutes`
+limit includes initialization and cloning. Failure artifacts include worker logs,
+scenario events and Moodle faildumps under `behat-reports/`.
+
 ## Root Action Usage
 
 The root action is a compatibility wrapper. It runs PHPUnit by default and Behat only when `run_behat: 'true'` is set.
@@ -300,7 +342,6 @@ The root action is a compatibility wrapper. It runs PHPUnit by default and Behat
     dbtype: 'mysqli'
     dependencies: |
       praxisdigital/local_pxsdk@master
-    action_ref: 'mma_BehatOnDemand'
     PRIVATE_REPO_TOKEN: ${{ steps.app-token.outputs.token }}
 ```
 

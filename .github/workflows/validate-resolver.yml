@@ -14,6 +14,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+      # This repository has no plugin features: exercise runner manifest
+      # validation and the no-tests path without provisioning Moodle.
+      - name: Load the Behat composite action
+        uses: ./behat-test
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
@@ -24,6 +28,26 @@ jobs:
           extensions: dom
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
+      - run: node .github/scripts/behat-cleanup-fixture.js
+      - name: Simulate passing Behat followed by failed service cleanup
+        id: cleanup
+        uses: ./cleanup-fixture
+        continue-on-error: true
+      - name: Verify the composite and commit status both fail
+        env:
+          ACTION_OUTCOME: ${{ steps.cleanup.outcome }}
+          COMMIT_OUTCOME: ${{ steps.cleanup.outputs.outcome }}
+        run: |
+          test "$ACTION_OUTCOME" = failure
+          test "$COMMIT_OUTCOME" = failure
+      - name: Test Behat workers, web caching, reporting and cancellation
+        env:
+          BEHAT_TEST_PROJECT: ${{ runner.temp }}/behat-test-project
+        run: |
+          nginx -v
+          mkdir -p "$BEHAT_TEST_PROJECT"
+          composer require --working-dir="$BEHAT_TEST_PROJECT" --no-interaction --no-progress 'behat/behat:^3.11'
+          python3 -m unittest discover -s behat-test -p '*_test.py'
       - name: Verify plugin configurations with actual PHPUnit coverage
         env:
           XDEBUG_MODE: coverage

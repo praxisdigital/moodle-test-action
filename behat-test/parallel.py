@@ -8,12 +8,12 @@ import re
 import shlex
 import shutil
 import signal
-import socket
 import subprocess
 import sys
 import time
 
 from capacity import record
+from web_server import observe_servers, start_server
 
 HERE = Path(__file__).resolve().parent
 MARKS = {0: ".", 10: "-", 20: "P", 30: "U", 99: "F"}
@@ -142,24 +142,6 @@ def clone_files(children, workspace, i):
                 b"127.0.0.1:8000", f"127.0.0.1:{8000+i}".encode())
             if content != original:
                 path.write_bytes(content)
-
-
-def start_server(children, i, report, public):
-    (report / "faildump").mkdir(parents=True, exist_ok=True)
-    port = 8000 + i
-    with (report / "server.log").open("w") as log:
-        server = children.start(["php", "-S", f"127.0.0.1:{port}", "-t", public],
-                                env=dict(os.environ, BEHAT_CI_WORKER=str(i)), stdout=log, stderr=subprocess.STDOUT)
-    children.servers.append(server)
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        children.check()
-        try:
-            with socket.create_connection(("127.0.0.1", port), timeout=0.5):
-                return
-        except OSError:
-            time.sleep(0.1)
-    raise RuntimeError(f"Web server for worker {i} did not start")
 
 
 def behat_args():
@@ -293,7 +275,7 @@ def run_batches(children, workspace, moodle, reports, args, queue, workers, tota
     return 1 if failed or progress.done != total else 0
 
 
-def run(children, feature_dir):
+def run(children, feature_dir, resources):
     workspace = Path(os.environ["GITHUB_WORKSPACE"])
     moodle = Path(os.environ["MOODLE_DIR"])
     public = Path(os.environ["MOODLE_PUBLIC_DIR"])
@@ -303,7 +285,7 @@ def run(children, feature_dir):
     args = behat_args()
     reports = workspace / "behat-reports"
     seed_report = reports / worker_key(0)
-    start_server(children, 0, seed_report, public)
+    caches = [start_server(children, 0, seed_report, public, resources)]
     print("Initializing one clean Behat site")
     record("init")
     children.run(["php", public / "admin/tool/behat/cli/init.php"], cwd=moodle)
@@ -341,8 +323,14 @@ def run(children, feature_dir):
         for proc in imports:
             children.wait(proc)
     for i in range(1, workers):
-        start_server(children, i, reports / worker_key(i), public)
-    return run_batches(children, workspace, moodle, reports, args, queue, workers, total)
+        caches.append(start_server(children, i, reports / worker_key(i), public, resources))
+    result = run_batches(children, workspace, moodle, reports, args, queue, workers, total)
+    if os.environ.get("BEHAT_OBSERVATIONS"):
+        try:
+            observe_servers(public, caches, children)
+        except OSError as error:
+            print(f"No web server measurements: {error}", file=sys.stderr)
+    return result
 
 
 def main():
@@ -350,17 +338,18 @@ def main():
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, children.interrupt)
     started = time.monotonic()
-    try:
-        status = run(children, Path(sys.argv[1]).resolve())
-    except Interrupted as stop:
-        status = stop.status
-        print("\nBehat runner timed out" if status == 124 else "\nBehat run cancelled")
-    except (OSError, ValueError, RuntimeError) as error:
-        print(f"Behat run failed: {error}", file=sys.stderr)
-        status = 1
-    finally:
-        record("end")
-        children.close()
+    with contextlib.ExitStack() as resources:
+        try:
+            status = run(children, Path(sys.argv[1]).resolve(), resources)
+        except Interrupted as stop:
+            status = stop.status
+            print("\nBehat runner timed out" if status == 124 else "\nBehat run cancelled")
+        except (OSError, ValueError, RuntimeError) as error:
+            print(f"Behat run failed: {error}", file=sys.stderr)
+            status = 1
+        finally:
+            record("end")
+            children.close()
     if children.signal:
         status = 128 + children.signal
     print(f"Behat wall time including worker setup and cleanup: {time.monotonic()-started:.2f}s")

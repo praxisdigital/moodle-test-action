@@ -268,8 +268,8 @@ runs:
       with:
         php-version: ${{ inputs.php }}
         coverage: none
-        ini-values: max_input_vars=5000
-        extensions: mysqli, pgsql, zip, intl, soap, gd, xml, mbstring, curl, sodium, exif
+        ini-values: max_input_vars=5000, opcache.enable=1
+        extensions: mysqli, pgsql, zip, intl, soap, gd, xml, mbstring, curl, sodium, exif, opcache
         tools: composer:v2
 
     - name: Resolve Moodle checkout auth

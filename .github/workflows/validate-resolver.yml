@@ -30,10 +30,11 @@ jobs:
           extensions: dom
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
-      - name: Test Behat worker selection, reporting and cancellation
+      - name: Test Behat workers, web caching, reporting and cancellation
         env:
           BEHAT_TEST_PROJECT: ${{ runner.temp }}/behat-test-project
         run: |
+          nginx -v
           mkdir -p "$BEHAT_TEST_PROJECT"
           composer require --working-dir="$BEHAT_TEST_PROJECT" --no-interaction --no-progress 'behat/behat:^3.11'
           python3 -m unittest discover -s behat-test -p '*_test.py'

@@ -306,6 +306,13 @@ container memory and simultaneous browser sessions. Peaks are sampled; missing
 measurements (for example, on hosts without readable cgroup v2) are unavailable,
 not zero.
 
+On Moodle versions with the ES-module controller, parallel workers use the
+runner's nginx, when available, to cache successful JavaScript responses from
+`/r.php/core/esm/<revision>/` marked `public, immutable`. Each worker has a
+private, job-local cache; pages and AJAX requests go directly through to Moodle.
+The capacity summary shows cache hits versus requests forwarded to PHP, and
+bytecode-cache hits and misses measured in each PHP web server after execution.
+
 When trialling a feature branch, replace `master` in **both** places below so
 the reusable workflow and its subactions come from the same ref:
 

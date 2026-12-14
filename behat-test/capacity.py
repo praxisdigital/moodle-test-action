@@ -143,6 +143,19 @@ def summary(root):
             elapsed = finishes[worker] - times["execute"]
             print(f"| {worker} | {workers[worker]} | {elapsed:.1f}s |")
 
+    caches = [e for e in events if e["event"] == "esm-cache"]
+    if caches:
+        requests = sum(e["requests"] for e in caches)
+        hits = sum(e["hits"] for e in caches)
+        print(f"\nVersioned JavaScript module requests: {requests}; "
+              f"served from worker caches: {hits}; forwarded to PHP: {requests - hits}.")
+    for event in events:
+        if event["event"] == "web-opcache":
+            state = "enabled" if event["enabled"] else "disabled or unavailable"
+            print(f"\nWorker {event['worker']} PHP web OPcache: {state}; "
+                  f"{event['hits']} hits, {event['misses']} misses"
+                  + (" (cache full)." if event["full"] else "."))
+
     samples = metrics / "samples.csv"
     rows = []
     if samples.exists() and "execute" in times:

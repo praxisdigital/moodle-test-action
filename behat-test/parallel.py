@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 
+from capacity import record
 
 HERE = Path(__file__).resolve().parent
 MARKS = {0: ".", 10: "-", 20: "P", 30: "U", 99: "F"}
@@ -236,7 +237,9 @@ def diagnostics(log):
 
 
 def run_batches(children, workspace, moodle, reports, args, queue, workers, total):
+    record("execute", workers=workers, steps=total)
     progress = Progress(total)
+    batch_scenarios = collections.Counter()
     active = {}
     failed = []
     number = 0
@@ -254,6 +257,7 @@ def run_batches(children, workspace, moodle, reports, args, queue, workers, tota
                         elif event[0] == "scenario":
                             expected.subtract([tuple(event[1:4])])
                             progress.scenarios[event[5]] += 1
+                            batch_scenarios[i] += 1
                         elif event[0] == "end":
                             ended = True
                     active[i] = proc, reader, expected, ended, log
@@ -261,6 +265,7 @@ def run_batches(children, workspace, moodle, reports, args, queue, workers, tota
                         continue
                     reader.close()
                     del active[i]
+                    record("batch-done", worker=i, scenarios=batch_scenarios.pop(i, 0), status=status)
                     if status or not ended or any(expected.values()):
                         failed.append((i, status, ended and not any(expected.values()), log))
                     children.retire(proc)
@@ -300,7 +305,9 @@ def run(children, feature_dir):
     seed_report = reports / worker_key(0)
     start_server(children, 0, seed_report, public)
     print("Initializing one clean Behat site")
+    record("init")
     children.run(["php", public / "admin/tool/behat/cli/init.php"], cwd=moodle)
+    record("init-end")
     # Use Behat itself to resolve the current profile, suite, name/tag filters,
     # backgrounds and outline examples, without executing step definitions.
     discovery_args = [a for a in args if a not in ("--strict", "--stop-on-failure", "--dry-run")]
@@ -317,6 +324,7 @@ def run(children, feature_dir):
     queue = partition(records, workers)
     workers = min(workers, len(queue))
     total = sum(row[4] for row in records)
+    record("clone", workers=workers, scenarios=len(records))
     print(f"Selected {len(records)} scenarios, {total} steps; using {workers} workers")
     if not workers:
         return 0
@@ -351,6 +359,7 @@ def main():
         print(f"Behat run failed: {error}", file=sys.stderr)
         status = 1
     finally:
+        record("end")
         children.close()
     if children.signal:
         status = 128 + children.signal

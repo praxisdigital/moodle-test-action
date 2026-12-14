@@ -294,6 +294,18 @@ The parallel step's `behat_step_timeout_minutes` budget includes initialization
 and cloning. Cancelling the job or exceeding that timeout stops its workers.
 Worker logs and Moodle faildumps are under `behat-reports/` in failure artifacts.
 
+Selenium starts during database, PHP and Moodle setup. Behat waits for a ready
+Grid with at least `behat_workers` slots. Each job summary separates total
+Selenium startup from time actually spent waiting, then shows init, discovery,
+cloning, execution and each worker's scenario count and finish time. The
+`behat-capacity-*` artifact includes the summary, timestamped phase events and
+five-second Linux resource samples, including on successful runs. Compare
+matching Moodle, plugin and action revisions across worker counts: check elapsed
+time alongside CPU contention, minimum available RAM, swap, memory pressure,
+container memory and simultaneous browser sessions. Peaks are sampled; missing
+measurements (for example, on hosts without readable cgroup v2) are unavailable,
+not zero.
+
 When trialling a feature branch, replace `master` in **both** places below so
 the reusable workflow and its subactions come from the same ref:
 

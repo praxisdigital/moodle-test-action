@@ -220,6 +220,20 @@ runs:
             ;;
         esac
 
+    - name: Launch Selenium while setting up Moodle
+      if: ${{ steps.detect.outputs.has_behat == 'true' }}
+      id: selenium
+      shell: bash
+      env:
+        BEHAT_WORKERS: ${{ inputs.behat_workers }}
+      run: |
+        export BEHAT_OBSERVATIONS
+        BEHAT_OBSERVATIONS=$(mktemp -d "$RUNNER_TEMP/behat-XXXXXXXX")
+        mkdir "$BEHAT_OBSERVATIONS/metrics"
+        echo "BEHAT_OBSERVATIONS=$BEHAT_OBSERVATIONS" >> "$GITHUB_ENV"
+        echo "metrics=$BEHAT_OBSERVATIONS/metrics" >> "$GITHUB_OUTPUT"
+        bash "$GITHUB_ACTION_PATH/selenium.sh" start
+
     - name: Start MySQL service
       if: ${{ steps.detect.outputs.has_behat == 'true' && inputs.dbtype == 'mysqli' && inputs.behat_workers == '1' }}
       uses: praxisdigital/mysql-action@tmpfs-and-docker-patch
@@ -247,18 +261,6 @@ runs:
         DBTYPE: ${{ inputs.dbtype }}
         DB_IMAGE_VERSION: ${{ inputs.image_version || (inputs.dbtype == 'mysqli' && '8' || inputs.moodle == 'MOODLE_503_STABLE' && '17' || '16') }}
       run: bash "$GITHUB_ACTION_PATH/database.sh" start
-
-    - name: Start Selenium service
-      if: ${{ steps.detect.outputs.has_behat == 'true' }}
-      shell: bash
-      env:
-        BEHAT_WORKERS: ${{ inputs.behat_workers }}
-      run: |
-        args=()
-        if [[ "$BEHAT_WORKERS" != 1 ]]; then
-          args=(--cidfile "$RUNNER_TEMP/behat-selenium.cid" -e SE_NODE_MAX_SESSIONS="$BEHAT_WORKERS" -e SE_NODE_OVERRIDE_MAX_SESSIONS=true)
-        fi
-        docker run -d --name selenium --network host --shm-size=2g "${args[@]}" selenium/standalone-chrome:latest
 
     - name: Set up PHP ${{ inputs.php }}
       if: ${{ steps.detect.outputs.has_behat == 'true' }}
@@ -512,16 +514,7 @@ runs:
       shell: bash
       env:
         BEHAT_WORKERS: ${{ inputs.behat_workers }}
-      run: |
-        for attempt in {1..30}; do
-          if curl -fsS http://127.0.0.1:4444/status |
-              jq -e --argjson count "$BEHAT_WORKERS" '.value.ready and ([.value.nodes[].slots[]] | length >= $count)' >/dev/null; then
-            exit 0
-          fi
-          sleep 2
-        done
-        echo "Selenium did not become ready in time."
-        exit 1
+      run: bash "$GITHUB_ACTION_PATH/selenium.sh" wait
 
     - name: Start Moodle web server
       if: ${{ steps.detect.outputs.has_behat == 'true' && inputs.behat_workers == '1' }}
@@ -543,10 +536,14 @@ runs:
       shell: bash
       env:
         BEHAT_WORKERS: ${{ inputs.behat_workers }}
+        DBTYPE: ${{ inputs.dbtype }}
       run: |
+        python3 "$GITHUB_ACTION_PATH/capacity.py" sample </dev/null >"$BEHAT_OBSERVATIONS/sampler.log" 2>&1 &
         sudo locale-gen en_AU.UTF-8
         if [[ "$BEHAT_WORKERS" == 1 ]]; then
+          python3 "$GITHUB_ACTION_PATH/capacity.py" mark init
           php "$MOODLE_PUBLIC_DIR/admin/tool/behat/cli/init.php"
+          python3 "$GITHUB_ACTION_PATH/capacity.py" mark init-end
         fi
 
     - name: Run plugin Behat tests
@@ -572,10 +569,12 @@ runs:
         if [[ "$BEHAT_WORKERS" != 1 ]]; then
           exec python3 -u "$GITHUB_ACTION_PATH/parallel.py" "$feature_dir"
         fi
+        python3 "$GITHUB_ACTION_PATH/capacity.py" mark execute
         set +e
-        timeout --preserve-status "${BEHAT_STEP_TIMEOUT_MINUTES}m" php "$MOODLE_PUBLIC_DIR/admin/tool/behat/cli/run.php" "$feature_dir" $ADDITIONAL_BEHAT_ARGUMENTS
-        status=$?
+        timeout --preserve-status "${BEHAT_STEP_TIMEOUT_MINUTES}m" php "$MOODLE_PUBLIC_DIR/admin/tool/behat/cli/run.php" "$feature_dir" $ADDITIONAL_BEHAT_ARGUMENTS | tee "$BEHAT_OBSERVATIONS/serial.log"
+        status=${PIPESTATUS[0]}
         set -e
+        python3 "$GITHUB_ACTION_PATH/capacity.py" serial-end
         if [ "$status" -eq 143 ] || [ "$status" -eq 124 ]; then
           echo "Behat runner exceeded ${BEHAT_STEP_TIMEOUT_MINUTES} minutes."
         fi
@@ -616,15 +615,37 @@ runs:
       shell: bash
       run: exit 1
 
-    - name: Stop parallel Behat services
-      if: ${{ always() && steps.detect.outputs.has_behat == 'true' && inputs.behat_workers != '1' }}
+    - name: Stop job-owned Behat services
+      if: ${{ always() && steps.selenium.outputs.metrics != '' }}
       shell: bash
+      env:
+        BEHAT_WORKERS: ${{ inputs.behat_workers }}
       run: |
         status=0
-        for file in "$RUNNER_TEMP/behat-selenium.cid" "$RUNNER_TEMP/behat-db.cid"; do
-          if [[ -s "$file" ]]; then docker rm -fv "$(cat "$file")" || status=1; fi
-        done
+        bash "$GITHUB_ACTION_PATH/selenium.sh" stop || status=1
+        if [[ "$BEHAT_WORKERS" != 1 && -s "$RUNNER_TEMP/behat-db.cid" ]]; then
+          docker rm -fv "$(cat "$RUNNER_TEMP/behat-db.cid")" || status=1
+        fi
         exit "$status"
+
+    - name: Summarize Behat capacity
+      if: ${{ always() && steps.selenium.outputs.metrics != '' }}
+      continue-on-error: true
+      shell: bash
+      env:
+        BEHAT_WORKERS: ${{ inputs.behat_workers }}
+        BEHAT_TARGET: ${{ format('{0}@{1} · PHP {2} · {3}', inputs.moodle_repository, inputs.moodle, inputs.php, inputs.dbtype) }}
+      run: |
+        if [[ -s "$BEHAT_OBSERVATIONS/sampler.log" ]]; then cat "$BEHAT_OBSERVATIONS/sampler.log"; fi
+        python3 "$GITHUB_ACTION_PATH/capacity.py" summary | tee "$BEHAT_OBSERVATIONS/metrics/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Upload Behat capacity measurements
+      if: ${{ always() && steps.selenium.outputs.metrics != '' }}
+      continue-on-error: true
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ format('behat-capacity-{0}-{1}-{2}', github.job, strategy.job-index || '0', github.run_attempt) }}
+        path: ${{ steps.selenium.outputs.metrics }}
 
     - name: Upload Behat artifacts
       if: ${{ always() && steps.detect.outputs.has_behat == 'true' && (cancelled() || failure() || steps.run_behat.outputs.status != '0') }}

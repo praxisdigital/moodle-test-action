@@ -28,6 +28,18 @@ jobs:
           extensions: dom
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
+      - run: node .github/scripts/behat-cleanup-fixture.js
+      - name: Simulate passing Behat followed by failed service cleanup
+        id: cleanup
+        uses: ./cleanup-fixture
+        continue-on-error: true
+      - name: Verify the composite and commit status both fail
+        env:
+          ACTION_OUTCOME: ${{ steps.cleanup.outcome }}
+          COMMIT_OUTCOME: ${{ steps.cleanup.outputs.outcome }}
+        run: |
+          test "$ACTION_OUTCOME" = failure
+          test "$COMMIT_OUTCOME" = failure
       - name: Test Behat workers, web caching, reporting and cancellation
         env:
           BEHAT_TEST_PROJECT: ${{ runner.temp }}/behat-test-project

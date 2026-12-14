@@ -87,6 +87,46 @@ class FeatureContext implements Behat\\Behat\\Context\\Context {
             self.assertIn("sample.feature:12", output.getvalue())
             self.assertNotIn("incomplete scenario report", output.getvalue())
 
+    @unittest.skipUnless(os.environ.get("BEHAT_TEST_PROJECT"), "requires Composer Behat installation")
+    def test_stop_on_failure_stops_one_batch_but_runs_the_next_suite(self):
+        project = Path(os.environ["BEHAT_TEST_PROJECT"]).resolve()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            report = root / "reports" / parallel.worker_key(0)
+            report.mkdir(parents=True)
+            config = root / parallel.worker_key(0) / "behatrun/behat"
+            config.mkdir(parents=True)
+            (root / "FeatureContext.php").write_text("""<?php
+class FeatureContext implements Behat\\Behat\\Context\\Context {
+    /** @Given a failure */
+    public function fail() { throw new RuntimeException('First suite failed'); }
+    /** @Given a pass */
+    public function passStep() {}
+}
+""")
+            suites = {}
+            records = []
+            for suite, steps in [("first", ["failure", "pass"]), ("second", ["pass"])]:
+                feature = root / f"{suite}.feature"
+                text = f"Feature: {suite}\n"
+                for line, step in enumerate(steps):
+                    number = 2 + 2 * line
+                    text += f"  Scenario: {step}\n    Given a {step}\n"
+                    records.append(["scenario", suite, f"{feature}:{number}", number, 1, 0, False])
+                feature.write_text(text)
+                suites[suite] = {"paths": [str(feature)], "contexts": ["FeatureContext"]}
+            (config / "behat.yml").write_text(json.dumps({"default": {"autoload": {"": str(root)}, "suites": suites}}))
+            children = parallel.Children()
+            self.addCleanup(children.close)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                status = parallel.run_batches(children, root, project, report.parent, ["--stop-on-failure"],
+                                              parallel.partition(records, 1), 1, 3)
+            self.assertEqual(status, 1)
+            self.assertIn(f"Missing scenario: first {root}/first.feature:4", output.getvalue())
+            self.assertIn("2 scenarios (1 passed, 1 failed)", output.getvalue())
+            self.assertIn("second", (report / "batch-2.scenarios.jsonl").read_text())
+
     def test_outlines_are_indivisible_and_suites_stay_separate(self):
         examples = [["scenario", "default", "x.feature:2", i, 4, 10, False] for i in (9, 10, 11)]
         others = [["scenario", suite, "x.feature:20", 20, 2, 10, False] for suite in ("default", "theme")]

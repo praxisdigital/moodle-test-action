@@ -299,8 +299,10 @@ jobs:
 
 The root action and `behat-test` accept the same input. The parallel runner
 accepts `--tags`, `--name`, `--suite`, `--profile`, `--role`,
-`--narrative`, `--dry-run`, `--strict`, `--stop-on-failure` (per worker),
+`--narrative`, `--dry-run`, `--strict`, `--stop-on-failure` (per batch),
 `--verbose`, and `--allow-no-tests` where supported by the installed Behat.
+`--stop-on-failure` stops the current Behat process. Other batches continue,
+including later suites assigned to the same worker. The job still fails.
 Set `behat_workers: '1'` for other native `run.php` arguments, such as `--rerun`.
 
 Parallel jobs start Selenium and a disposable database during setup. The action

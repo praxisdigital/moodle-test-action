@@ -608,7 +608,8 @@ runs:
         STATUS_TAGS: ${{ inputs.status_tags }}
         STATUS_SHA: ${{ inputs.status_sha }}
         STATUS_CONTEXT: ${{ inputs.status_context }}
-        BEHAT_OUTCOME: ${{ job.status != 'success' && job.status || steps.detect.outputs.has_behat == 'false' && 'success' || steps.run_behat.outcome }}
+        # Inside a composite, job.status can still be success after cleanup fails.
+        BEHAT_OUTCOME: ${{ job.status != 'success' && job.status || github.action_status == 'failure' && 'failure' || steps.detect.outputs.has_behat == 'false' && 'success' || steps.run_behat.outcome }}
       with:
         github-token: ${{ inputs.status_token || github.token }}
         script: |

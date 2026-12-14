@@ -87,7 +87,10 @@ case "$2" in
     if [[ -s "$state.cid" ]]; then
       cid=$(cat "$state.cid")
       [[ $cid =~ ^[0-9a-f]{64}$ ]] || exit 1
-      if ! docker container inspect "$cid" >/dev/null 2>&1; then exit 0; fi
+      # Only a successful, empty lookup proves the container is already gone.
+      found=$(docker container ls -a --no-trunc --filter "id=$cid" --format '{{.ID}}')
+      if [[ -z "$found" ]]; then exit 0; fi
+      [[ "$found" == "$cid" ]] || exit 1
       # Let the database remove its own socket and lock files on the runner.
       if [[ $service == db ]]; then docker stop -t 5 "$cid" >/dev/null || true; fi
       docker rm -fv "$cid"

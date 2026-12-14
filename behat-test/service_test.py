@@ -30,7 +30,10 @@ case "$1" in
     while [ "$1" != "--cidfile" ]; do shift; done
     printf '%064d' 1 > "$2" ;;
   exec) echo "$@" >> "$BEHAT_RUN_DIR/queries" ;;
-  container) test -f "$BEHAT_RUN_DIR/container" ;;
+  container)
+    test "$2" = ls && test "$6" = "id=$(printf '%064d' 1)" || exit 2
+    if [ -e "$BEHAT_RUN_DIR/daemon-down" ]; then echo "daemon unavailable" >&2; exit 1; fi
+    if [ -f "$BEHAT_RUN_DIR/container" ]; then printf '%064d\\n' 1; fi ;;
   inspect) echo false ;;
   logs) echo 'container diagnostics' ;;
   rm) test "$3" = "$(printf '%064d' 1)" && rm "$BEHAT_RUN_DIR/container" ;;
@@ -88,6 +91,22 @@ esac''')
         failure = self.service("wait", check=False)
         self.assertNotEqual(failure.returncode, 0)
         self.assertIn("image unavailable", failure.stderr)
+
+    def test_stop_accepts_confirmed_absence(self):
+        (self.root / "selenium.cid").write_text(f"{1:064d}")
+        self.service("stop")
+
+    def test_stop_propagates_docker_lookup_failure(self):
+        (self.root / "selenium.cid").write_text(f"{1:064d}")
+        container = self.root / "container"
+        container.touch()
+        unavailable = self.root / "daemon-down"
+        unavailable.touch()
+        self.addCleanup(unavailable.unlink)
+        failure = self.service("stop", check=False)
+        self.assertNotEqual(failure.returncode, 0)
+        self.assertIn("daemon unavailable", failure.stderr)
+        self.assertTrue(container.exists())
 
     def test_cancel_during_pull_cannot_create_a_late_container(self):
         self.service("start", "db")

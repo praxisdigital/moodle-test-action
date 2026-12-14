@@ -29,7 +29,7 @@ class Children:
     """Keep process groups, including Behat's optional PHP/Xdebug relaunch."""
     def __init__(self):
         self.active = set()
-        self.servers = []
+        self.servers = {}
         self.signal = None
         self.deadline = None
 
@@ -41,9 +41,13 @@ class Children:
             raise Interrupted(128 + self.signal)
         if self.deadline and time.monotonic() >= self.deadline:
             raise Interrupted(124)
-        for server in self.servers:
-            if server.poll() is not None:
-                raise RuntimeError(f"Moodle server exited ({server.returncode}); see its server.log")
+        for server, (worker, service) in self.servers.items():
+            status = server.poll()
+            if status is not None:
+                reason = signal.Signals(-status).name if status < 0 else f"exit status {status}"
+                record("server-exit", worker=worker, service=service, pid=server.pid, reason=reason)
+                raise RuntimeError(f"Worker {worker} {service} (PID {server.pid}) exited: {reason}; "
+                                   f"see {worker_key(worker)}/server.log")
 
     def start(self, args, **kwargs):
         self.check()
@@ -240,6 +244,9 @@ def run_batches(children, workspace, moodle, reports, args, queue, workers, tota
                             expected.subtract([tuple(event[1:4])])
                             progress.scenarios[event[5]] += 1
                             batch_scenarios[i] += 1
+                            if len(event) > 6:
+                                record("scenario", worker=i, suite=event[1], selector=Path(event[2]).name,
+                                       line=event[3], status=event[5], seconds=event[6])
                         elif event[0] == "end":
                             ended = True
                     active[i] = proc, reader, expected, ended, log
@@ -324,13 +331,15 @@ def run(children, feature_dir, resources):
             children.wait(proc)
     for i in range(1, workers):
         caches.append(start_server(children, i, reports / worker_key(i), public, resources))
-    result = run_batches(children, workspace, moodle, reports, args, queue, workers, total)
-    if os.environ.get("BEHAT_OBSERVATIONS"):
-        try:
-            observe_servers(public, caches, children)
-        except OSError as error:
-            print(f"No web server measurements: {error}", file=sys.stderr)
-    return result
+    try:
+        return run_batches(children, workspace, moodle, reports, args, queue, workers, total)
+    finally:
+        record("execute-end")
+        if os.environ.get("BEHAT_OBSERVATIONS") and not children.signal:
+            try:
+                observe_servers(public, caches, children)
+            except OSError as error:
+                print(f"No web server measurements: {error}", file=sys.stderr)
 
 
 def main():

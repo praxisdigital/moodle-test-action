@@ -294,24 +294,31 @@ The parallel step's `behat_step_timeout_minutes` budget includes initialization
 and cloning. Cancelling the job or exceeding that timeout stops its workers.
 Worker logs and Moodle faildumps are under `behat-reports/` in failure artifacts.
 
-Selenium starts during database, PHP and Moodle setup. Behat waits for a ready
-Grid with at least `behat_workers` slots. Each job summary separates total
-Selenium startup from time actually spent waiting, then shows init, discovery,
-cloning, execution and each worker's scenario count and finish time. The
-`behat-capacity-*` artifact includes the summary, timestamped phase events and
-five-second Linux resource samples, including on successful runs. Compare
-matching Moodle, plugin and action revisions across worker counts: check elapsed
-time alongside CPU contention, minimum available RAM, swap, memory pressure,
-container memory and simultaneous browser sessions. Peaks are sampled; missing
-measurements (for example, on hosts without readable cgroup v2) are unavailable,
-not zero.
+Parallel jobs start Selenium and the database while setting up PHP and checking
+out Moodle. The disposable database stores its data on `tmpfs` and exposes only
+a job-local Unix socket. PostgreSQL uses asynchronous commits and MySQL skips
+binary logging. The action checks that PHP can query the seed database before
+loading Moodle. Behat waits for a ready Grid with at least `behat_workers` slots.
+
+The job summary separates service startup from time spent waiting, then shows
+init, discovery, cloning, execution and each worker's scenario count and finish
+time. The `behat-capacity-*` artifact includes the summary, phase and scenario
+timings in `events.jsonl`, and five-second Linux samples in `samples.csv`, even
+on successful runs. Scenario timings are diagnostic; scheduling uses step counts.
+CPU shares are percentages of total runner capacity for the Selenium and database
+containers and sampled PHP processes. Short-lived processes between samples may
+be missed. Missing readings (for example, without readable cgroup v2) are
+unavailable, not zero. Compare jobs with matching revisions and matrix targets.
 
 On Moodle versions with the ES-module controller, parallel workers use the
 runner's nginx, when available, to cache successful JavaScript responses from
 `/r.php/core/esm/<revision>/` marked `public, immutable`. Each worker has a
 private, job-local cache; pages and AJAX requests go directly through to Moodle.
-The capacity summary shows cache hits versus requests forwarded to PHP, and
-bytecode-cache hits and misses measured in each PHP web server after execution.
+The capacity summary shows cache hits versus requests forwarded to PHP, plus
+OPcache memory, hits, misses and restarts from each surviving PHP web server.
+Unexpected server exits identify the worker, process and signal or exit code.
+The worker's `batch-*.scenarios.jsonl` records the start of each scenario so
+an interrupted run can be traced to a feature and line.
 
 When trialling a feature branch, replace `master` in **both** places below so
 the reusable workflow and its subactions come from the same ref:

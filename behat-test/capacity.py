@@ -27,28 +27,26 @@ def docker(*args):
                                    stderr=subprocess.DEVNULL).strip()
 
 
-def memory_file(cid):
+def cgroup(cid):
     """Resolve the container's cgroup once; sampling needs no Docker stats process."""
     if cid:
         pid = docker("inspect", "-f", "{{.State.Pid}}", cid)
         for line in Path(f"/proc/{pid}/cgroup").read_text().splitlines():
             if line.startswith("0::"):
-                return Path("/sys/fs/cgroup") / line[3:].lstrip("/") / "memory.current"
+                return Path("/sys/fs/cgroup") / line[3:].lstrip("/")
     return None
 
 
-def container_memory_files(root):
+def container_cgroups(root):
     files = {}
     for service in ("selenium", "db"):
         try:
-            if service == "selenium":
-                cid = (root / "selenium.cid").read_text().strip()
-            elif os.environ["BEHAT_WORKERS"] != "1":
-                cid = (Path(os.environ["RUNNER_TEMP"]) / "behat-db.cid").read_text().strip()
+            if service == "selenium" or os.environ["BEHAT_WORKERS"] != "1":
+                cid = (root / f"{service}.cid").read_text().strip()
             else:
                 port = "5432" if os.environ["DBTYPE"] == "pgsql" else "3306"
                 cid = docker("ps", "-q", "--filter", f"publish={port}")
-            files[service] = memory_file(cid)
+            files[service] = cgroup(cid)
         except (OSError, subprocess.SubprocessError) as error:
             print(f"No {service} cgroup readings: {error}", file=sys.stderr)
     return files
@@ -60,13 +58,50 @@ def cpu_ticks():
     return sum(ticks), sum(ticks) - ticks[3] - ticks[4], ticks[4]
 
 
+def service_ticks(groups):
+    """Cumulative CPU ticks. Keep PHP processes separate across exits and PID reuse."""
+    counters = {}
+    for service, group in groups.items():
+        if group:
+            try:
+                stats = dict(line.split() for line in (group / "cpu.stat").read_text().splitlines())
+                counters[service] = {group: int(stats["usage_usec"]) * os.sysconf("SC_CLK_TCK") / 1e6}
+            except (OSError, KeyError, ValueError):
+                pass
+    php = {}
+    for path in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            fields = path.read_text().split()
+            if re.fullmatch(r"\(php(?:\d+\.\d+)?\)", fields[1]):
+                # /proc/pid/stat: pid, starttime, utime and stime.
+                php[fields[0], fields[21]] = int(fields[13]) + int(fields[14])
+        except (OSError, ValueError, IndexError):
+            continue
+    if php:
+        counters["php"] = php
+    return counters
+
+
+def cpu_shares(previous, current, total):
+    """Percentage of the whole runner, using the same denominator as CPU busy."""
+    shares = {}
+    for service, values in current.items():
+        old = previous.get(service, {})
+        common = old.keys() & values.keys()
+        if common and total > 0:
+            used = sum(values[k] - old[k] for k in common)
+            shares[f"{service}_cpu_pct"] = round(100 * used / total, 2)
+    return shares
+
+
 def sample(root):
-    files = container_memory_files(root)
+    groups = container_cgroups(root)
     previous = cpu_ticks()
+    previous_services = {}
     with (root / "metrics/samples.csv").open("w") as out:
         fields = ("time", "cpu_busy_pct", "iowait_pct", "ram_total_mib", "ram_available_mib",
                   "swap_used_mib", "memory_psi_some_avg10_pct", "cpu_psi_some_avg10_pct",
-                  "selenium_mib", "db_mib", "active_sessions")
+                  "selenium_mib", "db_mib", "active_sessions", "php_cpu_pct", "selenium_cpu_pct", "db_cpu_pct")
         writer = csv.DictWriter(out, fields)
         writer.writeheader()
         while not (root / "stopping").exists():
@@ -79,6 +114,9 @@ def sample(root):
                        ram_available_mib=mem["MemAvailable:"], swap_used_mib=mem["SwapTotal:"] - mem["SwapFree:"])
             if total:
                 row.update(cpu_busy_pct=round(100 * busy / total, 2), iowait_pct=round(100 * wait / total, 2))
+            services = service_ticks(groups)
+            row.update(cpu_shares(previous_services, services, total))
+            previous_services = services
             for resource in ("cpu", "memory"):
                 try:
                     pressure = Path(f"/proc/pressure/{resource}").read_text().splitlines()[0]
@@ -92,10 +130,10 @@ def sample(root):
                                              for node in nodes for slot in node["slots"])
             except (OSError, ValueError, KeyError, TypeError):
                 pass
-            for service, path in files.items():
+            for service, path in groups.items():
                 if path:
                     try:
-                        row[f"{service}_mib"] = round(int(path.read_text()) / 2**20, 1)
+                        row[f"{service}_mib"] = round(int((path / "memory.current").read_text()) / 2**20, 1)
                     except OSError:
                         pass
             writer.writerow(row)
@@ -107,6 +145,8 @@ def summary(root):
     metrics = root / "metrics"
     events = [json.loads(line) for line in (metrics / "events.jsonl").read_text().splitlines()]
     times = {e["event"]: e["time"] for e in events}
+    if "execute-end" in times:
+        times["end"] = times["execute-end"]  # Exclude post-suite probes.
     print(f"### Behat capacity · {os.environ['BEHAT_WORKERS']} requested worker(s)")
     if "BEHAT_TARGET" in os.environ:
         print(f"\n{os.environ['BEHAT_TARGET']}")
@@ -125,6 +165,8 @@ def summary(root):
     for label, start, end in [
         ("Selenium launch to ready (overlaps setup)", "selenium-start", "selenium-ready"),
         ("Time blocked waiting for Selenium", "selenium-wait", "selenium-available"),
+        ("Database launch to ready (overlaps setup)", "db-start", "db-ready"),
+        ("Time blocked waiting for database", "db-wait", "db-available"),
         ("Moodle init", "init", "init-end"), ("Discovery", "init-end", "clone"),
         ("Clone and start additional workers", "clone", "execute"), ("Run scenarios", "execute", "end"),
     ]:
@@ -150,11 +192,18 @@ def summary(root):
         print(f"\nVersioned JavaScript module requests: {requests}; "
               f"served from worker caches: {hits}; forwarded to PHP: {requests - hits}.")
     for event in events:
+        if event["event"] == "server-exit":
+            print(f"\nWorker {event['worker']} {event['service']} (PID {event['pid']}) "
+                  f"exited unexpectedly: {event['reason']}. See its server.log.")
         if event["event"] == "web-opcache":
             state = "enabled" if event["enabled"] else "disabled or unavailable"
             print(f"\nWorker {event['worker']} PHP web OPcache: {state}; "
                   f"{event['hits']} hits, {event['misses']} misses"
                   + (" (cache full)." if event["full"] else "."))
+            if event["enabled"]:
+                print(f"Memory: {event['used']/2**20:.1f} MiB used, {event['free']/2**20:.1f} MiB free, "
+                      f"{event['wasted']/2**20:.1f} MiB wasted. Restarts: {event['oom_restarts']} out of memory, "
+                      f"{event['hash_restarts']} hash full, {event['manual_restarts']} manual.")
 
     samples = metrics / "samples.csv"
     rows = []
@@ -169,6 +218,9 @@ def summary(root):
     for label, field, reduce, unit in [
         ("CPU busy, mean", "cpu_busy_pct", statistics.mean, "%"),
         ("CPU busy, peak", "cpu_busy_pct", max, "%"),
+        ("CPU share: PHP CLI and web, mean", "php_cpu_pct", statistics.mean, "%"),
+        ("CPU share: Selenium and browsers, mean", "selenium_cpu_pct", statistics.mean, "%"),
+        ("CPU share: database, mean", "db_cpu_pct", statistics.mean, "%"),
         ("CPU I/O wait, mean", "iowait_pct", statistics.mean, "%"),
         ("Peak CPU stall time (10s avg)", "cpu_psi_some_avg10_pct", max, "%"),
         ("Total runner RAM", "ram_total_mib", max, " MiB"),

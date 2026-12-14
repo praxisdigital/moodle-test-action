@@ -70,9 +70,13 @@ class FeatureContext implements Behat\\Behat\\Context\\Context {
             self.assertEqual(len(records), 3)
             self.assertEqual(sum(row[4] for row in records), 7)
             output = io.StringIO()
-            with contextlib.redirect_stdout(output):
+            with contextlib.redirect_stdout(output), patch.object(parallel, "record") as record:
                 status = parallel.run_batches(children, root, project, reports, args,
                                               parallel.partition(records, 2), 2, 7)
+            timings = [call.kwargs for call in record.call_args_list if call.args == ("scenario",)]
+            self.assertEqual(sorted(t["status"] for t in timings), [0, 0, 99])
+            self.assertEqual(len({t["line"] for t in timings}), 3)
+            self.assertTrue(all(t["seconds"] >= 0 for t in timings))
             self.assertEqual(status, 1)
             self.assertIn("3 scenarios (2 passed, 1 failed)", output.getvalue())
             self.assertIn("7 steps (5 passed, 1 failed, 1 skipped)", output.getvalue())
@@ -151,3 +155,15 @@ class FeatureContext implements Behat\\Behat\\Context\\Context {
         children.close()
         with self.assertRaises(ProcessLookupError):
             os.killpg(proc.pid, 0)
+
+    def test_dead_server_identifies_worker_service_and_signal(self):
+        children = parallel.Children()
+        self.addCleanup(children.close)
+        proc = children.start(["sleep", "30"])
+        children.servers[proc] = (1, "PHP")
+        proc.kill()
+        proc.wait(timeout=5)
+        with patch.object(parallel, "record") as record:
+            with self.assertRaisesRegex(RuntimeError, r"Worker 1 PHP .*SIGKILL.*ci_behat_0001/server.log"):
+                children.check()
+            record.assert_called_once_with("server-exit", worker=1, service="PHP", pid=proc.pid, reason="SIGKILL")

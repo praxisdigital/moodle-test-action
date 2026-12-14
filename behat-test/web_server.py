@@ -26,7 +26,7 @@ def start_server(children, i, report, public, resources):
     with (report / "server.log").open("w") as log:
         server = children.start(["php", "-S", f"{origin}:{port}", "-t", public],
                                 env=dict(os.environ, BEHAT_CI_WORKER=str(i)), stdout=log, stderr=subprocess.STDOUT)
-        children.servers.append(server)
+        children.servers[server] = (i, "PHP")
         if nginx:
             cache = Path(resources.enter_context(tempfile.TemporaryDirectory(prefix="behat-esm-", dir="/tmp")))
             config = (HERE / "esm-cache.conf").read_text().replace("WORKER_PORT", str(port))
@@ -40,7 +40,7 @@ def start_server(children, i, report, public, resources):
                 identity = dict(user=nobody.pw_uid, group=nobody.pw_gid, extra_groups=[])
             proxy = children.start([nginx, "-p", str(cache), "-c", "nginx.conf", "-e", "stderr"],
                                    stdout=log, stderr=subprocess.STDOUT, **identity)
-            children.servers.append(proxy)
+            children.servers[proxy] = (i, "nginx")
 
     deadline = time.monotonic() + 30
     for host in dict.fromkeys((origin, "127.0.0.1")):
@@ -68,16 +68,22 @@ def observe_servers(public, caches, children):
         probe.write('''<?php
 $s = function_exists('opcache_get_status') ? opcache_get_status(false) : false;
 $stats = $s['opcache_statistics'] ?? [];
+$memory = $s['memory_usage'] ?? [];
 echo json_encode(['enabled' => (bool)($s['opcache_enabled'] ?? false), 'full' => $s['cache_full'] ?? false,
+    'used' => $memory['used_memory'] ?? 0, 'free' => $memory['free_memory'] ?? 0,
+    'wasted' => $memory['wasted_memory'] ?? 0, 'oom_restarts' => $stats['oom_restarts'] ?? 0,
+    'hash_restarts' => $stats['hash_restarts'] ?? 0, 'manual_restarts' => $stats['manual_restarts'] ?? 0,
     'hits' => $stats['hits'] ?? 0, 'misses' => $stats['misses'] ?? 0]);
 ''')
         probe.flush()
         for worker in range(len(caches)):
             if children.signal or (children.deadline and time.monotonic() >= children.deadline):
                 break
-            url = f"http://127.0.0.1:{8000 + worker}/{Path(probe.name).name}"
+            host = "127.0.0.2" if caches[worker] else "127.0.0.1"
+            url = f"http://{host}:{8000 + worker}/{Path(probe.name).name}"
             try:
-                with urllib.request.urlopen(url, timeout=1) as response:
+                client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                with client.open(url, timeout=1) as response:
                     record("web-opcache", worker=worker, **json.load(response))
             except (OSError, ValueError):
                 print(f"No web OPcache readings for worker {worker}")

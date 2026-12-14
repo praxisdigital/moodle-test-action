@@ -17,10 +17,12 @@ use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 final class WorkerEvents implements EventSubscriberInterface {
     private $outline;
     private $steps = 0;
+    private $started;
 
     public static function getSubscribedEvents(): array {
         return [
             OutlineTested::BEFORE => 'beginOutline', OutlineTested::AFTER => 'endOutline',
+            ScenarioTested::BEFORE => 'beginScenario', ExampleTested::BEFORE => 'beginScenario',
             StepTested::AFTER => 'step', ScenarioTested::AFTER => 'scenario',
             ExampleTested::AFTER => 'scenario', ExerciseCompleted::AFTER => 'finish',
         ];
@@ -41,6 +43,14 @@ final class WorkerEvents implements EventSubscriberInterface {
         $this->outline = null;
     }
 
+    public function beginScenario($event): void {
+        if (!getenv('BEHAT_CI_DISCOVER')) {
+            $this->started = hrtime(true);
+            // Leave a breadcrumb in the worker artifact even if PHP dies mid-scenario.
+            $this->write(['begin', basename($event->getFeature()->getFile()), $event->getScenario()->getLine()]);
+        }
+    }
+
     public function step($event): void {
         $this->steps++;
         if (!getenv('BEHAT_CI_DISCOVER')) {
@@ -51,8 +61,13 @@ final class WorkerEvents implements EventSubscriberInterface {
     public function scenario($event): void {
         $line = $event->getScenario()->getLine();
         $selector = $event->getFeature()->getFile() . ':' . ($this->outline ?? $line);
-        $this->write(['scenario', $event->getSuite()->getName(), $selector, $line, $this->steps,
-            $event->getTestResult()->getResultCode()]);
+        $result = ['scenario', $event->getSuite()->getName(), $selector, $line, $this->steps,
+            $event->getTestResult()->getResultCode()];
+        if ($this->started !== null) {
+            $result[] = round((hrtime(true) - $this->started) / 1e9, 3);
+            $this->started = null;
+        }
+        $this->write($result);
         $this->steps = 0;
     }
 

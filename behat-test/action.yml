@@ -232,7 +232,7 @@ runs:
         mkdir "$BEHAT_OBSERVATIONS/metrics"
         echo "BEHAT_OBSERVATIONS=$BEHAT_OBSERVATIONS" >> "$GITHUB_ENV"
         echo "metrics=$BEHAT_OBSERVATIONS/metrics" >> "$GITHUB_OUTPUT"
-        bash "$GITHUB_ACTION_PATH/selenium.sh" start
+        bash "$GITHUB_ACTION_PATH/service.sh" selenium start
 
     - name: Start MySQL service
       if: ${{ steps.detect.outputs.has_behat == 'true' && inputs.dbtype == 'mysqli' && inputs.behat_workers == '1' }}
@@ -254,13 +254,13 @@ runs:
         postgresql user: test
         postgresql password: test
 
-    - name: Start parallel Behat database
+    - name: Launch parallel Behat database during PHP and Moodle setup
       if: ${{ steps.detect.outputs.has_behat == 'true' && inputs.behat_workers != '1' }}
       shell: bash
       env:
         DBTYPE: ${{ inputs.dbtype }}
         DB_IMAGE_VERSION: ${{ inputs.image_version || (inputs.dbtype == 'mysqli' && '8' || inputs.moodle == 'MOODLE_503_STABLE' && '17' || '16') }}
-      run: bash "$GITHUB_ACTION_PATH/database.sh" start
+      run: bash "$GITHUB_ACTION_PATH/service.sh" db start
 
     - name: Set up PHP ${{ inputs.php }}
       if: ${{ steps.detect.outputs.has_behat == 'true' }}
@@ -439,6 +439,13 @@ runs:
         fi
         echo "require_once(__DIR__ . '/$setup_path');" >> "$MOODLE_DIR/config.php"
 
+    - name: Wait for the parallel Behat database
+      if: ${{ steps.detect.outputs.has_behat == 'true' && inputs.behat_workers != '1' }}
+      shell: bash
+      env:
+        DBTYPE: ${{ inputs.dbtype }}
+      run: bash "$GITHUB_ACTION_PATH/service.sh" db wait
+
     - name: Resolve plugin install path
       if: ${{ steps.detect.outputs.has_behat == 'true' }}
       shell: bash
@@ -514,7 +521,7 @@ runs:
       shell: bash
       env:
         BEHAT_WORKERS: ${{ inputs.behat_workers }}
-      run: bash "$GITHUB_ACTION_PATH/selenium.sh" wait
+      run: bash "$GITHUB_ACTION_PATH/service.sh" selenium wait
 
     - name: Start Moodle web server
       if: ${{ steps.detect.outputs.has_behat == 'true' && inputs.behat_workers == '1' }}
@@ -622,9 +629,9 @@ runs:
         BEHAT_WORKERS: ${{ inputs.behat_workers }}
       run: |
         status=0
-        bash "$GITHUB_ACTION_PATH/selenium.sh" stop || status=1
-        if [[ "$BEHAT_WORKERS" != 1 && -s "$RUNNER_TEMP/behat-db.cid" ]]; then
-          docker rm -fv "$(cat "$RUNNER_TEMP/behat-db.cid")" || status=1
+        bash "$GITHUB_ACTION_PATH/service.sh" selenium stop || status=1
+        if [[ "$BEHAT_WORKERS" != 1 ]]; then
+          bash "$GITHUB_ACTION_PATH/service.sh" db stop || status=1
         fi
         exit "$status"
 

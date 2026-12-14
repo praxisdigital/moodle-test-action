@@ -60,7 +60,12 @@ echo json_encode([getenv('BEHAT_CI_WORKER'), $_SERVER['HTTP_HOST'], $_SERVER['SE
                     observe_servers(public, caches, children)
                 events = [json.loads(s) for s in (root / "metrics/events.jsonl").read_text().splitlines()]
                 self.assertEqual([e["hits"] for e in events if e["event"] == "esm-cache"], [3, 0])
-                self.assertEqual([e["worker"] for e in events if e["event"] == "web-opcache"], [0, 1])
+                opcache = [e for e in events if e["event"] == "web-opcache"]
+                self.assertEqual([e["worker"] for e in opcache], [0, 1])
+                for event in opcache:
+                    self.assertIn("oom_restarts", event)
+                    if event["enabled"]:
+                        self.assertGreater(event["used"], 0)
                 self.assertFalse(list(public.glob("behat-opcache-*.php")))
             finally:
                 children.close()

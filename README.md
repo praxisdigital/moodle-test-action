@@ -302,8 +302,10 @@ The reusable workflow, root action, `behat-test` and `#behat` runs retry only
 failed scenarios (including individual outline rows) once by default, within
 the original timeout. A recovered run passes with a warning and keeps the
 artifacts from both attempts. Set `behat_retries: '0'` to disable retries.
-Incomplete runs, runner errors and `--stop-on-failure` runs fail without a
-retry. In serial mode, explicit native rerun or `--feature` options take precedence.
+Hook failures, incomplete or aborted runs, and runner errors fail without a
+retry. In serial mode, the original reports stay at their configured paths;
+retry reports go under `behat-reports/retry-output/` (JUnit in `junit/`).
+Explicit native rerun or `--feature` options take precedence in serial mode.
 
 The parallel runner accepts `--tags`, `--name`, `--suite`, `--profile`, `--role`,
 `--narrative`, `--dry-run`, `--strict`, `--stop-on-failure` (per batch),

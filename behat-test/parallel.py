@@ -305,7 +305,7 @@ def run_batches(children, workspace, moodle, reports, args, queue, workers, tota
     for _, status, ended, expected, log in failed:
         if status != 1 or not ended or any(expected.values()):
             return 1
-        failures = retry.failures(log.with_suffix(".jsonl"))
+        failures = retry.failures(retry.results(log.with_suffix(".jsonl")))
         if not failures:
             return 1
         paths = [retry.selector(definition, line) for _, definition, line, _ in failures]

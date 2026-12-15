@@ -19,21 +19,23 @@ def event_env(events):
 
 
 def results(events):
-    """Return only complete, unambiguous pass/fail reports."""
+    """Distinguish a completed exercise (possibly empty) from an invalid report."""
     scenarios = {}
     last = None
     with events.open() as stream:
         for last in map(json.loads, stream):
             if last[0] == "scenario":
                 key = tuple(last[1:5])  # Suite, definition, example line, step count.
-                if key in scenarios or last[5] not in (0, 99):
-                    return {}
+                if key in scenarios:
+                    return None
                 scenarios[key] = last[5]
-    return scenarios if last == ["end"] else {}
+    return scenarios if last == ["end"] else None
 
 
-def failures(events):
-    return [key for key, code in results(events).items() if code == 99]
+def failures(scenarios):
+    if not scenarios or any(code not in (0, 99) for code in scenarios.values()):
+        return []
+    return [key for key, code in scenarios.items() if code == 99]
 
 
 def selector(definition, line):
@@ -65,9 +67,15 @@ def serial(runner, features, *args):
     report.mkdir(exist_ok=True)
     events = report / "serial.jsonl"
     status = subprocess.call(command, env=event_env(events))
-    if status != 1:
+    if status not in (0, 1):
         return status
-    failed = failures(events)
+    scenarios = results(events)
+    if scenarios is None:
+        print("::error::Behat did not complete cleanly; check for an aborted run or failed hooks")
+        return 1
+    if status == 0:
+        return int(99 in scenarios.values())
+    failed = failures(scenarios)
     if not failed:
         return status
     # Behat's native .rerun format preserves suites without relying on a shared cache.
@@ -78,7 +86,10 @@ def serial(runner, features, *args):
     target.write_text(json.dumps(suites))
     events = report / "retry.jsonl"
     prepare(len(failed), report)
-    status = subprocess.call(["php", runner, target, *args], env=event_env(events))
+    output = report / "retry-output"
+    output.mkdir()
+    env = dict(event_env(events), BEHAT_CI_RETRY_OUTPUT=str(output))
+    status = subprocess.call(["php", runner, target, *args], env=env)
     if status:
         return status
     if results(events) != dict.fromkeys(failed, 0):

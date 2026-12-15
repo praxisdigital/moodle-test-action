@@ -113,6 +113,7 @@ These are set under the caller job's `with:` (not by an organization/repository 
 | `behat_on_pull_request` | `'false'`; controls automatic Behat on PRs. |
 | `behat_increase_timeout` | `'2'` multiplier; `'0'` disables the increase. |
 | `behat_workers` | `'2'` workers per Behat matrix job. Set `'1'` to use Moodle's native serial runner. |
+| `behat_retries` | `'1'` retries failed Behat scenarios once. Set `'0'` to disable. |
 | `behat_step_timeout_minutes` | `'45'` minute step limit. |
 | `post_no_tests_comment` | For `#behat`, defaults to `'true'`; otherwise `'false'`. |
 | `post_commands_comment` | `'true'`; posts command help when a PR is opened. |
@@ -297,8 +298,16 @@ jobs:
       behat_workers: '1'
 ```
 
-The root action and `behat-test` accept the same input. The parallel runner
-accepts `--tags`, `--name`, `--suite`, `--profile`, `--role`,
+The reusable workflow, root action, `behat-test` and `#behat` runs retry only
+failed scenarios (including individual outline rows) once by default, within
+the original timeout. A recovered run passes with a warning and keeps the
+artifacts from both attempts. Set `behat_retries: '0'` to disable retries.
+Hook failures, incomplete or aborted runs, and runner errors fail without a
+retry. In serial mode, the original reports stay at their configured paths;
+retry reports go under `behat-reports/retry-output/` (JUnit in `junit/`).
+Explicit native rerun or `--feature` options take precedence in serial mode.
+
+The parallel runner accepts `--tags`, `--name`, `--suite`, `--profile`, `--role`,
 `--narrative`, `--dry-run`, `--strict`, `--stop-on-failure` (per batch),
 `--verbose`, and `--allow-no-tests` where supported by the installed Behat.
 `--stop-on-failure` stops the current Behat process. Other batches continue,

@@ -70,6 +70,10 @@ inputs:
     description: 'Number of isolated Behat workers per job (1 keeps the serial runner)'
     required: false
     default: '2'
+  behat_retries:
+    description: 'Number of Behat retries (0 or 1)'
+    required: false
+    default: '1'
   behat_increase_timeout:
     description: 'Multiplier for Moodle Behat timeouts; use 0 to disable'
     required: false
@@ -132,6 +136,7 @@ runs:
         dependencies: ${{ inputs.dependencies }}
         additional_behat_arguments: ${{ inputs.additional_behat_arguments }}
         behat_workers: ${{ inputs.behat_workers }}
+        behat_retries: ${{ inputs.behat_retries }}
         behat_increase_timeout: ${{ inputs.behat_increase_timeout }}
         behat_step_timeout_minutes: ${{ inputs.behat_step_timeout_minutes }}
         post_no_tests_comment: ${{ inputs.post_no_tests_comment || (github.event_name == 'issue_comment' && 'true' || 'false') }}

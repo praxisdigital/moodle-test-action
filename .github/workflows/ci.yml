@@ -43,6 +43,11 @@ on:
         required: false
         type: string
         default: '2'
+      behat_retries:
+        description: 'Number of Behat retries (0 or 1)'
+        required: false
+        type: string
+        default: '1'
       plugin_component:
         description: 'Moodle plugin component name'
         required: false
@@ -177,6 +182,7 @@ jobs:
       checkout_ref: ${{ steps.plugin-sha.outputs.sha }}
       behat_arguments: ${{ steps.matrix.outputs.behat_arguments }}
       behat_workers: ${{ steps.matrix.outputs.behat_workers }}
+      behat_retries: ${{ steps.matrix.outputs.behat_retries }}
       behat_increase_timeout: ${{ steps.matrix.outputs.behat_increase_timeout }}
       behat_step_timeout_minutes: ${{ steps.matrix.outputs.behat_step_timeout_minutes }}
       post_no_tests_comment: ${{ steps.matrix.outputs.post_no_tests_comment }}
@@ -529,6 +535,7 @@ jobs:
           DEFAULT_BEHAT_ARGUMENTS: ${{ inputs.additional_behat_arguments || vars.MOODLE_ADDITIONAL_BEHAT_ARGUMENTS || '' }}
           DEFAULT_BEHAT_TIMEOUT: ${{ inputs.behat_increase_timeout }}
           BEHAT_WORKERS: ${{ inputs.behat_workers }}
+          BEHAT_RETRIES: ${{ inputs.behat_retries }}
           DEFAULT_BEHAT_STEP_TIMEOUT: ${{ inputs.behat_step_timeout_minutes }}
           DEFAULT_POST_NO_TESTS_COMMENT: ${{ inputs.post_no_tests_comment || (steps.command.outputs.is_behat_comment == 'true' && 'true' || 'false') }}
           DEFAULT_ORG: ${{ inputs.org || vars.MOODLE_ORG || github.repository_owner }}
@@ -588,6 +595,7 @@ jobs:
             core.info(`Generated ${rows.length} test matrix row(s).`);
             core.setOutput('behat_arguments', prConfig?.additional_behat_arguments ?? process.env.DEFAULT_BEHAT_ARGUMENTS);
             core.setOutput('behat_workers', prConfig?.behat_workers || process.env.BEHAT_WORKERS);
+            core.setOutput('behat_retries', prConfig?.behat_retries ?? process.env.BEHAT_RETRIES);
             core.setOutput('behat_increase_timeout', prConfig?.behat_increase_timeout || process.env.DEFAULT_BEHAT_TIMEOUT);
             core.setOutput('behat_step_timeout_minutes', prConfig?.behat_step_timeout_minutes || process.env.DEFAULT_BEHAT_STEP_TIMEOUT);
             core.setOutput('post_no_tests_comment', prConfig?.post_no_tests_comment || process.env.DEFAULT_POST_NO_TESTS_COMMENT);
@@ -836,6 +844,7 @@ jobs:
           dependencies: ${{ matrix.dependencies }}
           additional_behat_arguments: ${{ format('{0} {1}', needs.setup.outputs.behat_arguments, needs.setup.outputs.behat_tag_arguments) }}
           behat_workers: ${{ needs.setup.outputs.behat_workers }}
+          behat_retries: ${{ needs.setup.outputs.behat_retries }}
           behat_increase_timeout: ${{ needs.setup.outputs.behat_increase_timeout }}
           behat_step_timeout_minutes: ${{ needs.setup.outputs.behat_step_timeout_minutes }}
           post_no_tests_comment: ${{ needs.setup.outputs.post_no_tests_comment }}

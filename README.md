@@ -300,8 +300,10 @@ jobs:
 
 The reusable workflow, root action, `behat-test` and `#behat` runs retry only
 failed scenarios (including individual outline rows) once by default, within
-the original timeout. A recovered run passes with a warning and keeps the
-artifacts from both attempts. Set `behat_retries: '0'` to disable retries.
+the original timeout. Skipped scenarios are never retried. They block retries
+only when Behat treats them as failures (strict mode). A recovered run passes
+with a warning and keeps the artifacts from both attempts.
+Set `behat_retries: '0'` to disable retries.
 Hook failures, incomplete or aborted runs, and runner errors fail without a
 retry. In serial mode, the original reports stay at their configured paths;
 retry reports go under `behat-reports/retry-output/` (JUnit in `junit/`).

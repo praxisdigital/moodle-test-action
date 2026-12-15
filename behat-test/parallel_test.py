@@ -260,11 +260,28 @@ class FeatureContext implements Behat\\Behat\\Context\\Context {
             self.assertEqual((root / "attempts").read_text(), "F")
             self.assertNotIn("::warning::", output.getvalue())
 
-    def test_serial_zero_exit_without_end_event_fails(self):
-        with tempfile.TemporaryDirectory() as temp, patch.dict(
-                os.environ, GITHUB_WORKSPACE=temp, BEHAT_RETRIES="1"):
-            with patch.object(retry.subprocess, "call", return_value=0), contextlib.redirect_stdout(io.StringIO()):
-                self.assertNotEqual(retry.serial("behat", "features"), 0)
+    def test_serial_zero_exit_requires_complete_report(self):
+        begin = ["begin", "sample.feature", 2]
+        passed = ["scenario", "default", "/features/sample.feature:2", 2, 1, 0, False]
+        for events, expected in [
+                ([], 1),
+                ([begin, ["step", 99], ["end"]], 1),
+                ([["step", 99], ["end"]], 1),
+                ([passed, ["end"]], 1),
+                ([begin, begin, ["step", 0], passed, ["end"]], 1),
+                ([["begin", "sample.feature", 3], ["step", 0], passed, ["end"]], 1),
+                ([begin, passed, ["end"]], 1),
+                ([["end"], begin], 1),
+                ([begin, ["step", 0], passed, ["end"]], 0),
+                ([["end"]], 0)]:
+            def run(command, env):
+                Path(env["BEHAT_CI_EVENTS"]).write_text("".join(json.dumps(row) + "\n" for row in events))
+                return 0
+
+            with self.subTest(events=events), tempfile.TemporaryDirectory() as temp, patch.dict(
+                    os.environ, GITHUB_WORKSPACE=temp, BEHAT_RETRIES="1"), contextlib.redirect_stdout(io.StringIO()):
+                with patch.object(retry.subprocess, "call", run):
+                    self.assertEqual(retry.serial("behat", "features"), expected)
 
     @unittest.skipUnless(os.environ.get("BEHAT_TEST_PROJECT"), "requires Composer Behat installation")
     def test_serial_junit_preserves_original_report_and_separates_retry(self):

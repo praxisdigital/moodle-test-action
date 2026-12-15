@@ -21,15 +21,31 @@ def event_env(events):
 def results(events):
     """Distinguish a completed exercise (possibly empty) from an invalid report."""
     scenarios = {}
-    last = None
+    active = None
+    steps = 0
     with events.open() as stream:
-        for last in map(json.loads, stream):
-            if last[0] == "scenario":
-                key = tuple(last[1:5])  # Suite, definition, example line, step count.
+        for event in map(json.loads, stream):
+            if event == ["end"]:
+                if active is not None or next(stream, None) is not None:
+                    return None
+                return scenarios
+            if event[0] == "begin" and active is None:
+                active = event[1:]  # Feature basename and scenario or example line.
+                steps = 0
+            elif event[0] == "step" and active is not None:
+                steps += 1
+            elif event[0] == "scenario" and active is not None:
+                suite, definition, line, count, code = event[1:6]
+                if active != [Path(definition.rsplit(":", 1)[0]).name, line] or steps != count:
+                    return None
+                key = (suite, definition, line, count)
                 if key in scenarios:
                     return None
-                scenarios[key] = last[5]
-    return scenarios if last == ["end"] else None
+                scenarios[key] = code
+                active = None
+            else:
+                return None
+    return None
 
 
 def failures(scenarios):
@@ -71,7 +87,7 @@ def serial(runner, features, *args):
         return status
     scenarios = results(events)
     if scenarios is None:
-        print("::error::Behat did not complete cleanly; check for an aborted run or failed hooks")
+        print("::error::Behat reported an incomplete run, inconsistent scenario events or failed hooks")
         return 1
     if status == 0:
         return int(99 in scenarios.values())

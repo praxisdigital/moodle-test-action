@@ -5,15 +5,15 @@ const assert = require('node:assert/strict');
 const { parsePrWorkflow, resolvePrConfig } = require('./pr-workflow-config');
 const { legacyRows } = require('./resolve-matrix');
 
-test('Behat uses the same worker default for workflows, actions and on-demand runs', () => {
+test('Behat worker and retry defaults match for workflows, actions and on-demand runs', () => {
   const fs = require('node:fs');
   const YAML = require('yaml');
   const read = path => YAML.parse(fs.readFileSync(path, 'utf8'));
-  const defaultWorkers = resolvePrConfig({}).behat_workers;
-  assert.equal(defaultWorkers, '2');
-  assert.equal(read('.github/workflows/ci.yml').on.workflow_call.inputs.behat_workers.default, defaultWorkers);
-  for (const path of ['action.yml', 'behat-test/action.yml']) {
-    assert.equal(read(path).inputs.behat_workers.default, defaultWorkers);
+  const inputs = [read('.github/workflows/ci.yml').on.workflow_call.inputs,
+    read('action.yml').inputs, read('behat-test/action.yml').inputs];
+  for (const [name, value] of Object.entries({behat_workers: '2', behat_retries: '1'})) {
+    assert.equal(resolvePrConfig({})[name], value);
+    for (const source of inputs) assert.equal(source[name].default, value);
   }
 });
 
@@ -24,6 +24,16 @@ test('on-demand Behat respects serial and parallel overrides and rejects invalid
   }
   for (const count of ['0', '-1', '1.5', 'many', '1000']) {
     assert.throws(() => resolvePrConfig({ behat_workers: count }), /behat_workers/);
+  }
+});
+
+test('on-demand Behat preserves retry overrides and rejects invalid values', () => {
+  for (const count of ['0', '1']) {
+    const pr = parsePrWorkflow(caller(`    with:\n      behat_retries: ${count}\n`));
+    assert.equal(resolvePrConfig(pr).behat_retries, count);
+  }
+  for (const count of ['', '-1', '2', '1.5', 'many']) {
+    assert.throws(() => resolvePrConfig({ behat_retries: count }), /behat_retries/);
   }
 });
 

@@ -34,6 +34,10 @@ inputs:
     description: 'Number of isolated Behat workers per job (1 keeps the serial runner)'
     required: false
     default: '2'
+  behat_retries:
+    description: 'Number of Behat retries (0 or 1)'
+    required: false
+    default: '1'
   behat_increase_timeout:
     description: 'Multiplier for Moodle Behat timeouts; use 0 to disable'
     required: false
@@ -206,15 +210,20 @@ runs:
             body: 'Behat was requested, but no Behat feature files were found.\n\nExpected location:\n`tests/behat/*.feature`\n\nThis does not block merging.'
           });
 
-    - name: Validate database type and worker count
+    - name: Validate database type, workers and retries
       if: ${{ steps.detect.outputs.has_behat == 'true' }}
       shell: bash
       env:
         BEHAT_WORKERS: ${{ inputs.behat_workers }}
+        BEHAT_RETRIES: ${{ inputs.behat_retries }}
         DBTYPE: ${{ inputs.dbtype }}
       run: |
         if ! [[ "$BEHAT_WORKERS" =~ ^[1-9][0-9]{0,2}$ ]]; then
           echo "::error::behat_workers must be an integer from 1 to 999"
+          exit 1
+        fi
+        if ! [[ "$BEHAT_RETRIES" =~ ^[01]$ ]]; then
+          echo "::error::behat_retries must be 0 or 1"
           exit 1
         fi
         case "$DBTYPE" in
@@ -440,6 +449,9 @@ runs:
         if [[ "$BEHAT_WORKERS" != 1 ]]; then
           cp "$GITHUB_ACTION_PATH/worker-config.php" "$MOODLE_DIR/behat-worker-config.php"
           echo "require(__DIR__ . '/behat-worker-config.php');" >> "$MOODLE_DIR/config.php"
+        else
+          mkdir -p "$GITHUB_WORKSPACE/behat-reports/faildump"
+          echo "\$CFG->behat_faildump_path = '$GITHUB_WORKSPACE/behat-reports/faildump';" >> "$MOODLE_DIR/config.php"
         fi
         echo "require_once(__DIR__ . '/$setup_path');" >> "$MOODLE_DIR/config.php"
 
@@ -562,6 +574,7 @@ runs:
         ADDITIONAL_BEHAT_ARGUMENTS: ${{ inputs.additional_behat_arguments }}
         BEHAT_STEP_TIMEOUT_MINUTES: ${{ inputs.behat_step_timeout_minutes }}
         BEHAT_WORKERS: ${{ inputs.behat_workers }}
+        BEHAT_RETRIES: ${{ inputs.behat_retries }}
         DBTYPE: ${{ inputs.dbtype }}
       run: |
         if ! [[ "$BEHAT_STEP_TIMEOUT_MINUTES" =~ ^[1-9][0-9]*$ ]]; then
@@ -577,7 +590,8 @@ runs:
           exec python3 -u "$GITHUB_ACTION_PATH/parallel.py" "$feature_dir"
         fi
         set +e
-        timeout --preserve-status "${BEHAT_STEP_TIMEOUT_MINUTES}m" php "$MOODLE_PUBLIC_DIR/admin/tool/behat/cli/run.php" "$feature_dir" $ADDITIONAL_BEHAT_ARGUMENTS
+        timeout --preserve-status "${BEHAT_STEP_TIMEOUT_MINUTES}m" python3 -u "$GITHUB_ACTION_PATH/retry.py" \
+          "$MOODLE_PUBLIC_DIR/admin/tool/behat/cli/run.php" "$feature_dir" $ADDITIONAL_BEHAT_ARGUMENTS
         status=$?
         set -e
         if [ "$status" -eq 143 ] || [ "$status" -eq 124 ]; then
@@ -639,7 +653,7 @@ runs:
       run: exit 1
 
     - name: Upload Behat artifacts
-      if: ${{ always() && steps.detect.outputs.has_behat == 'true' && (cancelled() || failure() || steps.run_behat.outputs.status != '0') }}
+      if: ${{ always() && steps.detect.outputs.has_behat == 'true' && (cancelled() || failure() || steps.run_behat.outputs.status != '0' || steps.run_behat.outputs.retried == 'true') }}
       uses: actions/upload-artifact@v7
       with:
         name: ${{ format('behat-artifacts-{0}-{1}-{2}', github.job, strategy.job-index || '0', github.run_attempt) }}
@@ -647,7 +661,7 @@ runs:
         path: |
           moodle-server.log
           moodledata/behat
-          behatdata
+          ${{ (job.status != 'success' || steps.run_behat.outputs.status != '0') && 'behatdata' || '' }}
           moodle/behat_faildump
           moodle/public/behat_faildump
           behat-reports

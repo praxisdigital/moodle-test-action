@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 import parallel
+import retry
 
 
 class ParallelBehatTest(unittest.TestCase):
@@ -86,6 +87,56 @@ class FeatureContext implements Behat\\Behat\\Context\\Context {
             self.assertIn("Deliberate fixture failure", output.getvalue())
             self.assertIn("sample.feature:12", output.getvalue())
             self.assertNotIn("incomplete scenario report", output.getvalue())
+            self.assertEqual(len(list(reports.glob("*/retry-*.scenarios"))), 1)
+            self.assertNotIn("::warning::", output.getvalue())
+
+    @unittest.skipUnless(os.environ.get("BEHAT_TEST_PROJECT"), "requires Composer Behat installation")
+    def test_only_the_failed_outline_example_runs_again(self):
+        project = Path(os.environ["BEHAT_TEST_PROJECT"]).resolve()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            config = root / parallel.worker_key(0) / "behatrun/behat/behat.yml"
+            config.parent.mkdir(parents=True)
+            feature = root / "flaky.feature"
+            feature.write_text("""Feature: Retry
+  Scenario Outline: Occasional failure
+    Given case <id>
+    Examples:
+      | id |
+      | 1  |
+      | 2  |
+""")
+            (root / "FeatureContext.php").write_text("""<?php
+class FeatureContext implements Behat\\Behat\\Context\\Context {
+    /** @Given case :id */
+    public function runCase($id) {
+        $file = __DIR__ . '/attempts';
+        file_put_contents($file, $id, FILE_APPEND);
+        if (file_get_contents($file) === '12') { throw new RuntimeException('Transient failure'); }
+    }
+}
+""")
+            config.write_text(json.dumps({"default": {"autoload": {"": temp},
+                "suites": {"default": {"paths": [str(feature)], "contexts": ["FeatureContext"]}}}}))
+            records = [["scenario", "default", f"{feature}:2", line, 1, 0, False] for line in (6, 7)]
+            children = parallel.Children()
+            self.addCleanup(children.close)
+            for mode in ("parallel", "serial", "disabled"):
+                reports = root / mode
+                (reports / parallel.worker_key(0)).mkdir(parents=True)
+                output = io.StringIO()
+                enabled = mode != "disabled"
+                with self.subTest(mode=mode), contextlib.redirect_stdout(output), patch.dict(
+                        os.environ, GITHUB_WORKSPACE=str(reports), BEHAT_RETRIES=str(int(enabled))):
+                    (root / "attempts").write_text("")
+                    if mode == "serial":
+                        status = retry.serial(project / "vendor/bin/behat", feature, f"--config={config}")
+                    else:
+                        status = parallel.run_batches(children, root, project, reports, [],
+                                                      parallel.partition(records, 1), 1, 2)
+                    self.assertEqual(status, 0 if enabled else 1, output.getvalue())
+                    self.assertEqual((root / "attempts").read_text(), "122" if enabled else "12")
+                    self.assertEqual("::warning::" in output.getvalue(), enabled)
 
     @unittest.skipUnless(os.environ.get("BEHAT_TEST_PROJECT"), "requires Composer Behat installation")
     def test_stop_on_failure_stops_one_batch_but_runs_the_next_suite(self):
@@ -126,6 +177,7 @@ class FeatureContext implements Behat\\Behat\\Context\\Context {
             self.assertIn(f"Missing scenario: first {root}/first.feature:4", output.getvalue())
             self.assertIn("2 scenarios (1 passed, 1 failed)", output.getvalue())
             self.assertIn("second", (report / "batch-2.scenarios.jsonl").read_text())
+            self.assertNotIn("Retrying", output.getvalue())
 
     def test_outlines_are_indivisible_and_suites_stay_separate(self):
         examples = [["scenario", "default", "x.feature:2", i, 4, 10, False] for i in (9, 10, 11)]

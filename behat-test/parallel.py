@@ -12,6 +12,7 @@ import subprocess
 import sys
 import time
 
+import retry
 from web_server import start_server
 
 HERE = Path(__file__).resolve().parent
@@ -179,12 +180,8 @@ def behat_args():
 
 def launch(children, workspace, moodle, report, i, args, target, discover=False):
     events = report / (target.name + ".jsonl")
-    events.touch(exist_ok=False)
     log = report / (target.name + ".log")
-    params = json.loads(os.environ.get("BEHAT_PARAMS") or "{}")
-    params.setdefault("extensions", {})[str(HERE / "events.php")] = {}
-    env = dict(os.environ, BEHAT_CI_EVENTS=str(events), BEHAT_CI_WORKER=str(i),
-               BEHAT_PARAMS=json.dumps(params), BEHAT_CI_DISCOVER="1" if discover else "")
+    env = dict(retry.event_env(events), BEHAT_CI_WORKER=str(i), BEHAT_CI_DISCOVER="1" if discover else "")
     config = workspace / worker_key(i) / "behatrun/behat/behat.yml"
     with log.open("w") as output:
         child = children.start(["php", moodle / "vendor/bin/behat", "--config", config, "--format=progress",
@@ -231,7 +228,7 @@ def diagnostics(log):
                      if not native_progress.fullmatch(line)).strip()
 
 
-def run_batches(children, workspace, moodle, reports, args, queue, workers, total):
+def run_batches(children, workspace, moodle, reports, args, queue, workers, total, retrying=False):
     started = time.monotonic()
     progress = Progress(total)
     batch_scenarios = collections.Counter()
@@ -270,7 +267,8 @@ def run_batches(children, workspace, moodle, reports, args, queue, workers, tota
                     suite, paths, expected = queue.popleft()
                     number += 1
                     report = reports / worker_key(i)
-                    target = report / f"batch-{number}.scenarios"
+                    prefix = "retry" if retrying else "batch"
+                    target = report / f"{prefix}-{number}.scenarios"
                     target.write_text("\n".join(paths) + "\n")
                     flags = [a for a in args if not a.startswith("--suite=")]
                     progress.end_line()
@@ -292,7 +290,34 @@ def run_batches(children, workspace, moodle, reports, args, queue, workers, tota
     progress.summary()
     if progress.done != total:
         print(f"Expected {total} steps from discovery, received {progress.done}")
-    return 1 if failed or progress.done != total else 0
+        return 1
+    if not failed:
+        if retrying and progress.scenarios[0] != sum(progress.scenarios.values()):
+            print("::error::Behat retry did not report a pass for every failed scenario")
+            return 1
+        return 0
+    if retrying or not retry.enabled(args):
+        return 1
+
+    # The initial queue is drained. Reuse its workers and deadline for one pass
+    # over failed rows, only if every failing batch reported cleanly.
+    retry_steps = 0
+    for _, status, ended, expected, log in failed:
+        if status != 1 or not ended or any(expected.values()):
+            return 1
+        failures = retry.failures(log.with_suffix(".jsonl"))
+        if not failures:
+            return 1
+        paths = [retry.selector(definition, line) for _, definition, line, _ in failures]
+        queue.append((failures[0][0], paths, collections.Counter(key[:3] for key in failures)))
+        retry_steps += sum(key[3] for key in failures)
+    retry.prepare(progress.scenarios[99], reports)
+    status = run_batches(children, workspace, moodle, reports, args, queue, workers, retry_steps, retrying=True)
+    if not status:
+        if progress.scenarios[0] + progress.scenarios[99] == sum(progress.scenarios.values()):
+            print(f"{sum(progress.scenarios.values())} scenarios passed overall")
+        retry.recovered(progress.scenarios[99])
+    return status
 
 
 def run(children, feature_dir, resources):

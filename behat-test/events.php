@@ -17,6 +17,9 @@ use Behat\Testwork\Output\OutputManager;
 use Behat\Testwork\Output\ServiceContainer\OutputExtension;
 use Behat\Testwork\ServiceContainer\Extension;
 use Behat\Testwork\ServiceContainer\ExtensionManager;
+use Behat\Testwork\Tester\Result\ResultInterpreter;
+use Behat\Testwork\Tester\Result\TestResult;
+use Behat\Testwork\Tester\ServiceContainer\TesterExtension;
 use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Reference;
@@ -27,9 +30,11 @@ final class WorkerEvents implements EventSubscriberInterface {
     private $steps = 0;
     private $started;
     private $hookErrors = [];
+    private $interpreter;
     private $output;
 
-    public function __construct(?OutputManager $output = null) {
+    public function __construct(ResultInterpreter $interpreter, ?OutputManager $output = null) {
+        $this->interpreter = $interpreter;
         $this->output = $output;
     }
 
@@ -105,10 +110,15 @@ final class WorkerEvents implements EventSubscriberInterface {
         $selector = $event->getFeature()->getFile() . ':' . ($this->outline ?? $line);
         // Behat's example nodes include tags from the outline and examples table.
         $javascript = $event->getFeature()->hasTag('javascript') || $event->getScenario()->hasTag('javascript');
+        $test = $event->getTestResult();
         $result = ['scenario', $event->getSuite()->getName(), $selector, $line, $this->steps,
-            $event->getTestResult()->getResultCode(), $javascript];
+            $test->getResultCode(), $javascript];
         if ($this->started !== null) {
             $result[] = round((hrtime(true) - $this->started) / 1e9, 3);
+            // Strict mode can come from either the CLI or the active Behat profile.
+            if ($test->getResultCode() === TestResult::SKIPPED && $this->interpreter->interpretResult($test)) {
+                $result[] = 'strict-skip';
+            }
             $this->started = null;
         }
         $this->write($result);
@@ -131,6 +141,7 @@ return new class implements Extension {
     public function configure(ArrayNodeDefinition $builder): void {}
     public function load(ContainerBuilder $container, array $config): void {
         $subscriber = $container->register('moodle_ci.events', WorkerEvents::class)->addTag('event_dispatcher.subscriber');
+        $subscriber->addArgument(new Reference(TesterExtension::RESULT_INTERPRETER_ID));
         if (getenv('BEHAT_CI_RETRY_OUTPUT')) {
             $subscriber->addArgument(new Reference(OutputExtension::MANAGER_ID));
         }

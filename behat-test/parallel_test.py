@@ -215,6 +215,25 @@ class FeatureContext implements Behat\\Behat\\Context\\Context {
         return feature, config
 
     @unittest.skipUnless(os.environ.get("BEHAT_TEST_PROJECT"), "requires Composer Behat installation")
+    def test_skipped_scenario_only_blocks_retry_in_strict_mode(self):
+        behat = Path(os.environ["BEHAT_TEST_PROJECT"]).resolve() / "vendor/bin/behat"
+        failed = ("default", "other.feature:13", 13, 12)
+        for strict in (False, True):
+            with self.subTest(strict=strict), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                feature, config = self.retry_fixture(root, "", testers={"strict": strict})
+                events = root / "events.jsonl"
+                # Generate a real skipped scenario without requiring Moodle's SkippedException.
+                run = subprocess.run(["php", behat, feature, f"--config={config}", "--dry-run"],
+                                     env=retry.event_env(events), capture_output=True, text=True)
+                self.assertEqual(run.returncode, int(strict), run.stdout + run.stderr)
+                scenarios = retry.results(events)
+                self.assertEqual(len(scenarios), 1)
+                self.assertEqual(retry.failures(scenarios), [])
+                scenarios[failed] = 99
+                self.assertEqual(retry.failures(scenarios), [] if strict else [failed])
+
+    @unittest.skipUnless(os.environ.get("BEHAT_TEST_PROJECT"), "requires Composer Behat installation")
     def test_hook_failure_blocks_retry_in_both_runners(self):
         project = Path(os.environ["BEHAT_TEST_PROJECT"]).resolve()
         with tempfile.TemporaryDirectory() as temp:

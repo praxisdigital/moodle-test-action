@@ -41,7 +41,7 @@ def results(events):
                 key = (suite, definition, line, count)
                 if key in scenarios:
                     return None
-                scenarios[key] = code
+                scenarios[key] = "strict-skip" if event[-1] == "strict-skip" else code
                 active = None
             else:
                 return None
@@ -49,7 +49,7 @@ def results(events):
 
 
 def failures(scenarios):
-    if not scenarios or any(code not in (0, 99) for code in scenarios.values()):
+    if not scenarios or any(code not in (0, 10, 99) for code in scenarios.values()):
         return []
     return [key for key, code in scenarios.items() if code == 99]
 
